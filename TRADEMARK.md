@@ -2,7 +2,7 @@
 
 **中文**
 
-「ADR Ledger」名稱、「Agent Data Recorder」與 ADR Ledger 標誌（括號圓點標誌、字標、時戳印章）為 ADR Ledger（公司籌備中；成立後由該公司承受）之商標。本 repo 的程式碼授權（Apache License 2.0、MIT）**不包含**任何商標使用權；Apache License 2.0 第 6 條亦明定不授予商標權。
+「ADR Ledger」名稱、「Agent Data Recorder」與 ADR Ledger 標誌（括號圓點標誌、字標、時戳印章）為誠律文化事業有限公司（Chen Law Cultural Enterprise Co., Ltd.，ADR Ledger 營運公司）之商標。本 repo 的程式碼授權（Apache License 2.0、MIT）**不包含**任何商標使用權；Apache License 2.0 第 6 條亦明定不授予商標權。
 
 可以：
 
@@ -22,7 +22,7 @@
 
 **English**
 
-The "ADR Ledger" name, "Agent Data Recorder" and the ADR Ledger logos (bracket-and-dot mark, wordmark, timestamp seal) are trademarks of ADR Ledger (company in formation; to be held by the company once incorporated). The code licenses in this repository (Apache License 2.0, MIT) **do not** grant any trademark rights; section 6 of the Apache License 2.0 says so explicitly.
+The "ADR Ledger" name, "Agent Data Recorder" and the ADR Ledger logos (bracket-and-dot mark, wordmark, timestamp seal) are trademarks of Chen Law Cultural Enterprise Co., Ltd. (the operator of ADR Ledger). The code licenses in this repository (Apache License 2.0, MIT) **do not** grant any trademark rights; section 6 of the Apache License 2.0 says so explicitly.
 
 You may:
 

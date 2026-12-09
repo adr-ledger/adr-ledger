@@ -43,5 +43,14 @@
   "publishConfig": {
     "access": "public",
     "tag": "preview"
+  },
+  "homepage": "https://adrledger.com/verifier/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adr-ledger/adr-ledger.git",
+    "directory": "tools/verifier"
+  },
+  "bugs": {
+    "url": "https://github.com/adr-ledger/adr-ledger/issues"
   }
 }

@@ -33,6 +33,12 @@ classifiers = [
 # after the version tested (51.0.1, see requirements.lock). Raise the upper bound only after the test suite passes.
 dependencies = ["cryptography>=41,<52"]
 
+[project.urls]
+Homepage = "https://adrledger.com"
+Documentation = "https://adrledger.com/docs/"
+Repository = "https://github.com/adr-ledger/adr-ledger"
+Issues = "https://github.com/adr-ledger/adr-ledger/issues"
+
 [project.optional-dependencies]
 test = ["pytest>=8,<10"]
 

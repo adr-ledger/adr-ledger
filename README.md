@@ -6,6 +6,8 @@ ADR Ledger（Agent Data Recorder）是 AI 代理人的「黑盒子」：AI 代�
 
 目前為**技術預覽**（0.1.0-preview）：介面與格式可能調整，尚非正式服務。
 
+官網：<https://adrledger.com>　開發者文件：<https://adrledger.com/docs/>（與本 repo 的 [`docs/guide/`](docs/guide/zh/index.md) 同源）
+
 ## 本 repo 包含什麼
 
 | 路徑 | 內容 | 授權 |
@@ -54,7 +56,7 @@ npm run scan                        # 發布前清查（金鑰、權杖、絕對
 ## 授權與商標
 
 - 程式碼依各目錄的 `LICENSE`：核心、SDK、攔截器、錨定驗證、規格與文件為 Apache License 2.0（見 [`LICENSE`](LICENSE)、[`NOTICE`](NOTICE)）；驗證器與範例為 MIT。
-- 著作權人：ADR Ledger（公司籌備中）。公司成立後，著作權由該公司承受。
+- 著作權人：誠律文化事業有限公司（Chen Law Cultural Enterprise Co., Ltd.，ADR Ledger 營運公司）及貢獻者。
 - 「ADR Ledger」名稱與標誌為商標，不在任何程式碼授權範圍內；驗證器網頁內嵌的小標誌亦同。使用規則見 [`TRADEMARK.md`](TRADEMARK.md)。
 
 ## 參與
@@ -68,6 +70,8 @@ npm run scan                        # 發布前清查（金鑰、權杖、絕對
 ADR Ledger (Agent Data Recorder) is the black box for AI agents. Before and after every outbound action an agent takes (issuing store credit, sending an email, reading personal data, placing an order), the SDK records an entry and submits it to an independent third-party log. **The original record stays in the deploying company's own environment**; only hashes (fingerprints) and a few plaintext fields are sent. ADR Ledger returns a signed receipt and appends the entry to an append-only Merkle log (RFC 6962). When something goes wrong, the online shop, the AI vendor, the customer or an independent expert can use the **open-source verifier** in this repository to check offline whether an original matches the fingerprint submitted at the time, and whether entries were replaced or removed.
 
 Status: **technical preview** (0.1.0-preview). Interfaces and formats may change; this is not yet a production service.
+
+Website: <https://adrledger.com> · Developer docs: <https://adrledger.com/en/docs/> (same source as [`docs/guide/`](docs/guide/en/index.md) in this repository)
 
 ### What is in this repository
 
@@ -117,7 +121,7 @@ npm run scan                        # pre-publication scan (keys, tokens, absolu
 ### License and trademarks
 
 - Code is licensed per directory (`LICENSE` files): core, SDKs, interceptor, anchor verification, specification and documentation under the Apache License 2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)); the verifier and the examples under MIT.
-- Copyright holder: ADR Ledger (company in formation). Copyright will be assigned to the company once it is incorporated.
+- Copyright holder: Chen Law Cultural Enterprise Co., Ltd. (the operator of ADR Ledger) and contributors.
 - The "ADR Ledger" name and logo are trademarks and are not licensed under any of the code licenses, including the small logo embedded in the verifier web page. See [`TRADEMARK.md`](TRADEMARK.md).
 
 ### Contributing

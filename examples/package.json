@@ -19,5 +19,14 @@
     "@openai/agents": "^0.23.1",
     "openai": "^7.71.0",
     "zod": "^4.6.7"
+  },
+  "homepage": "https://adrledger.com/docs/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adr-ledger/adr-ledger.git",
+    "directory": "examples"
+  },
+  "bugs": {
+    "url": "https://github.com/adr-ledger/adr-ledger/issues"
   }
 }

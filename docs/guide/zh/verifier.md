@@ -21,7 +21,7 @@ npm run build:all
 node tools/verifier/dist/adr-verify.mjs --help
 ```
 
-網頁版：用瀏覽器打開 `tools/verifier/dist/adr-verify.html`（`file://` 即可、斷網可用），把檔案拖進去。示範環境另提供 [/verifier/](https://adrledger.com/verifier/)。
+網頁版：用瀏覽器打開 `tools/verifier/dist/adr-verify.html`（`file://` 即可、斷網可用），把檔案拖進去。官網另提供同一份網頁 [/verifier/](https://adrledger.com/verifier/)（同樣在瀏覽器內執行、檔案不上傳）。
 
 ## 第一步：比對 ADR Ledger 金鑰指紋 {#trust-key}
 

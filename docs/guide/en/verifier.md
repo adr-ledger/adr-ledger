@@ -21,7 +21,7 @@ npm run build:all
 node tools/verifier/dist/adr-verify.mjs --help
 ```
 
-Web version: open `tools/verifier/dist/adr-verify.html` in a browser (`file://` works, offline is fine) and drop the files in. The demo environment also serves it at [/verifier/](https://adrledger.com/verifier/).
+Web version: open `tools/verifier/dist/adr-verify.html` in a browser (`file://` works, offline is fine) and drop the files in. The same page is also served on the website at [/verifier/](https://adrledger.com/verifier/) (it still runs in your browser and never uploads files).
 
 ## Step one: compare ADR Ledger's key fingerprint {#trust-key}
 

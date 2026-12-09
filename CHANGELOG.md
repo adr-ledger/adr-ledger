@@ -4,6 +4,15 @@ All notable changes to this repository are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/)
 (pre-release tags while in technical preview).
 
+## [Unreleased]
+
+### Changed
+- Copyright holder and trademark holder are now Chen Law Cultural Enterprise Co., Ltd. (the operator of ADR Ledger), in `NOTICE`,
+  `TRADEMARK.md`, `README.md` and the MIT `LICENSE` files of `tools/verifier` and `examples`.
+- Package metadata: `homepage` (https://adrledger.com), `repository` (https://github.com/adr-ledger/adr-ledger) and
+  `bugs` in every `package.json`; `[project.urls]` in the Python SDK.
+- README links to the website and the hosted developer documentation.
+
 ## [0.1.0-preview] - 2026-12-09
 
 First public technical preview.

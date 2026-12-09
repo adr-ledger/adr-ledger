@@ -57,5 +57,14 @@
   "publishConfig": {
     "access": "public",
     "tag": "preview"
+  },
+  "homepage": "https://adrledger.com/docs/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adr-ledger/adr-ledger.git",
+    "directory": "sdks/typescript"
+  },
+  "bugs": {
+    "url": "https://github.com/adr-ledger/adr-ledger/issues"
   }
 }

@@ -32,5 +32,13 @@
     "vite": "^7.1.0",
     "vitest": "4.1.12",
     "yaml": "^2.9.1"
+  },
+  "homepage": "https://adrledger.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/adr-ledger/adr-ledger.git"
+  },
+  "bugs": {
+    "url": "https://github.com/adr-ledger/adr-ledger/issues"
   }
 }
