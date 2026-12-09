@@ -47,7 +47,19 @@ export function createFakeTsa(): FakeTsa {
   };
   mkLeaf('rsa', ['-newkey', 'rsa:2048'], '365', 'eku.ext');
   mkLeaf('ec', ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256'], '365', 'eku.ext');
-  mkLeaf('expired', ['-newkey', 'rsa:2048'], '-1', 'eku.ext');
+  // Expired leaf: `x509 -days -1` is rejected by newer OpenSSL builds ("end date before start date"),
+  // so issue it through `openssl ca` with an explicit past validity window (portable across OpenSSL 3.x).
+  {
+    run('req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'expired.key', '-out', 'expired.csr', '-subj', '/O=ADRL Test/CN=expired TSA');
+    writeFileSync(join(dir, 'index.txt'), '');
+    writeFileSync(join(dir, 'ca-serial'), '1000\n');
+    writeFileSync(
+      join(dir, 'ca.cnf'),
+      `[ ca ]\ndefault_ca = c\n[ c ]\ndatabase = ${dir}/index.txt\nserial = ${dir}/ca-serial\nnew_certs_dir = ${dir}\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[ p ]\ncommonName = supplied\norganizationName = optional\n[ x ]\nextendedKeyUsage = critical,timeStamping\nkeyUsage = critical,digitalSignature\n`,
+    );
+    run('ca', '-batch', '-config', 'ca.cnf', '-cert', 'ca.crt', '-keyfile', 'ca.key', '-in', 'expired.csr', '-out', 'expired.crt',
+      '-startdate', '20200101000000Z', '-enddate', '20200102000000Z', '-extensions', 'x', '-notext');
+  }
   mkLeaf('no_eku', ['-newkey', 'rsa:2048'], '365', 'noeku.ext');
   mkLeaf('other_ca', ['-newkey', 'rsa:2048'], '365', 'eku.ext', 'other');
   writeFileSync(join(dir, 'serial'), '01\n');
