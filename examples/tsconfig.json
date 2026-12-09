@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "noEmit": true, "rootDir": "..", "lib": ["ES2023", "DOM"], "skipLibCheck": true },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules", "adrl-*-out"]
+}

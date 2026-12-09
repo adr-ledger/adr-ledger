@@ -1,0 +1,28 @@
+{
+  "scheme": {
+    "pair": "HMAC-SHA256(K, \"adr/reconcile/pair\\n\" || NFC(trace_id))[0..16)",
+    "content": "HMAC-SHA256(K, \"adr/reconcile/content\\n\" || NFC(trace_id) || \"\\n\" || content_digest_hex)[0..16)",
+    "reconcile_tag": "hex(pair || content)"
+  },
+  "key_hex": "7265636f6e63696c652d6b65792d766563746f722d3030303030303030303030",
+  "vectors": [
+    {
+      "name": "case 0",
+      "trace_id": "trace-0001",
+      "content_digest": "33a8ccf85e7a2a8e49a5ab2ab151f99c5a24b291619aecb27c574569ee2dd47a",
+      "reconcile_tag": "b9010fc2ddf4eaef3e221115ed614b37d6118e4ac7658d270d532e78c0e67f93"
+    },
+    {
+      "name": "case 1",
+      "trace_id": "toolu_01Café",
+      "content_digest": "abababababababababababababababababababababababababababababababab",
+      "reconcile_tag": "70b316d6825fb244b02bd52bcd2755d78be33d43fae9c2891757c85f99079c89"
+    },
+    {
+      "name": "decomposed trace_id (NFD) equals composed",
+      "trace_id": "toolu_01Café",
+      "content_digest": "abababababababababababababababababababababababababababababababab",
+      "reconcile_tag": "70b316d6825fb244b02bd52bcd2755d78be33d43fae9c2891757c85f99079c89"
+    }
+  ]
+}

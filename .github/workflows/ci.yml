@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            examples/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install (npm ci)
+        run: |
+          npm ci
+          npm ci --prefix examples
+
+      - name: Python SDK test environment
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r sdks/python/requirements-test.lock
+          .venv/bin/pip install -e sdks/python --no-deps
+
+      - name: Pre-publication scan
+        run: node scripts/scan.mjs .
+
+      - name: Build
+        run: npm run build
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test (TypeScript, examples, Python)
+        env:
+          ADRL_REQUIRE_PYTHON: '1'
+          ADRL_PYTHON: .venv/bin/python
+        run: npm test -- --skip-build
+
+      - name: Packaging smoke test (npm pack + pip wheel, clean install)
+        env:
+          ADRL_PACK_PYTHON: .venv/bin/python
+        run: |
+          .venv/bin/pip install build
+          node scripts/pack-smoke.mjs

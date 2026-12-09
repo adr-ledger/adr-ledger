@@ -1,0 +1,9 @@
+# Test lock (runtime lock + pytest stack); same provenance as requirements.lock.
+#   pip install -r requirements-test.lock && pip install --no-deps -e . && python -m pytest
+# With network: pip-compile --generate-hashes --extra test --output-file requirements-test.lock pyproject.toml
+-r requirements.lock
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+Pygments==2.21.0
+pytest==9.2.0

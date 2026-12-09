@@ -1,0 +1,47 @@
+# ADR Ledger 規格 v0.1.5（v0.1 凍結＋增補）
+
+- 狀態：**凍結**（2026-12-08）。凍結＝任何改動須升版號（v0.2…），舊版紀錄永遠以其 `schema_version`／`canonicalization` 所指規則驗證。
+- 規範用語：「必須」「不得」「應」「得」分別對應 RFC 2119 MUST／MUST NOT／SHOULD／MAY。
+- 機器可讀正本：`schemas/*.json`（由 `packages/core` 程式產生，`npm run spec:gen`；測試會檢查本目錄與程式一致，不得手改）、`openapi.yaml`、`test-vectors/*.json`。
+
+| 檔 | 內容 |
+|---|---|
+| `01-record.md` | 紀錄欄位（明文／雜湊）、各 phase 必填、正規化 `jcs-1/nfc`、鹽、`record_hash` |
+| `02-submission.md` | 送件信封、代理人簽章、收件驗證與錯誤碼、去重、鏈狀態 |
+| `03-log.md` | Merkle 葉／節點雜湊、日誌項目、收據、STH、inclusion／consistency proof、ADR Ledger 簽章 |
+| `04-proof-bundle.md` | 證明包格式（驗證器輸入） |
+| `05-console.md` | 租戶後台：調閱權、保管紀錄、連續性報表、爭議保全通知（不改 01–04） |
+| `06-escrow.md` | 原文加密託管（原文加密託管增補：HPKE 信封、收件人金鑰、託管 API、SDK 行為） |
+| `06-certificate.md` | 存證證明書（租戶後台增補：簽章網域、主張六元組、裁決三態、覆蓋聲明、證明包組裝、調閱歷程、API） |
+| `openapi.yaml` | HTTP API |
+| `test-vectors/` | 正規化、雜湊、Merkle、簽章之測試向量（SDK 與驗證器必須逐筆通過） |
+
+## 共通編碼
+
+| 項目 | 編碼 |
+|---|---|
+| 雜湊值 | 小寫 hex，SHA-256 為 64 字元 |
+| 鹽、簽章、公鑰 | base64url（RFC 4648 §5），**不加** `=` 填充 |
+| 時間 | RFC 3339 UTC，固定格式 `YYYY-MM-DDTHH:MM:SS.sssZ`（毫秒三位、`Z` 結尾）。ADR Ledger 產生之時間一律此格式；`client_time` 接受任何 RFC 3339 但只記不採 |
+| 識別碼 | ADR Ledger 配發之不透明代碼：`<前綴>_<16 字元 base32 小寫 a-z2-7>`。前綴：`tn` 租戶、`ag` 代理人、`vd` 廠商、`dp` 部署者、`ak` 代理人金鑰、`cp` 對象代碼、`lg` 日誌 |
+| 規格識別 | `spec: "adr-ledger/0.1"` |
+
+## 名詞
+
+- **完整紀錄（record）**：客戶端持有的整筆 JSON，含明文欄位與雜湊欄位；`record_hash` 的原像（連同鹽）。
+- **送件紀錄（submission record）**：完整紀錄中「明文欄位」的子集，加上 `record_hash`；ADR Ledger 只收到這個。
+- **日誌項目（log entry）**：ADR Ledger 收件後組成的 JSON（送件紀錄＋代理人簽章＋`seq`＋`received_at`），其 JCS 位元組即 Merkle 葉輸入。
+- **收據（receipt）**：ADR Ledger 對單一日誌項目之簽章承諾。
+- **STH（signed tree head）**：ADR Ledger 對某租戶日誌在某 `tree_size` 之根的簽章。
+
+## 變更紀錄
+
+| 版本 | 日期 | 性質 | 內容 |
+|---|---|---|---|
+| v0.1 | 2026-12-08 | 凍結 | 01–04、openapi、schemas、test-vectors |
+| v0.1.1 | 2026-12-08 | **純增補**（`spec` 識別仍為 `adr-ledger/0.1`、`schema_version` 仍為 `"0.1"`；v0.1 之紀錄、收據、STH、證明包定義與驗證結果不變） | 05-anchoring（§2.2 `custody_head` 葉）、05-console（租戶後台：調閱權、保管紀錄、連續性報表、爭議保全；新增事件類型 `certificate_issued`／`escrow_downloaded`／`agent_writer_kind_changed`；託管下載併入調閱權矩陣；連續性報表分列第二寫入路徑）、06-escrow、06-certificate（簽章網域 `adr-ledger/0.1/certificate`）；`reconcile_tag`：intent／result 選用明文欄位，租戶未開啟 422 **`optional_field_disabled`**（原 `schema_invalid`），`schemas/record.intent／result.schema.json` 列出此欄；SDK `tool_manifest_hash` 依 core `toolManifestHash` 計算（SDK 行為修正，非格式變更） |
+| v0.1.2 | 2026-12-08 | 審查修正（`spec` 識別仍為 `adr-ledger/0.1`、`schema_version` 仍為 `"0.1"`；紀錄、收據、STH、證明包、保管事件格式不變；**收件規則收緊**：v0.1.1 可收之部分送件改回 422） | 02 §3 第 8a 項：`vendor_id`／`deployer_id` 須與租戶、代理人登記相符，否則 **`422 party_tag_mismatch`**；05-console §1：co_client 可見範圍改依代理人 `serves_party_id`（標籤只作顯示），`access-matrix` scope 改 `agents_serving_self`；05-console §2／§3：停機紀錄簽入 `recorded_at`／`late_registered`，事後登錄列「ADR Ledger 主張之停機（事後登錄）」不扣除，新增保管事件 `a_outage_recorded`、`escrow_access`，`custody/verify` 比對已錨定鏈頭與託管存取列；05-anchoring §2.2：停機與託管存取由 `custody_head` 涵蓋；06-escrow §5：更正 `access_events` 雜湊鏈之宣稱；06-certificate §4：覆蓋聲明分列事後補登停機 |
+| v0.1.2 | 2026-12-08 | **純增補**（`spec` 識別、`schema_version` 不變；既有紀錄、收據、STH、證明包格式不變；驗證規則加嚴） | 01 §3：原文 JSON 不得含重複鍵（解析前檢查）；04 §3：第 0 項比對 ADR Ledger 金鑰指紋（內建清單／`--trust-key`，未釘選＝無法驗證）、第 8 項跨證明包 STH 與公開鏡像比對、第 9 項主網區塊頭不以快照為唯一來源；05-anchoring §2.2：驗證器內建保管鏈頭檢查 |
+| v0.1.3 | 2026-12-08 | **純增補**（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包格式皆不變） | 06-certificate §2：`subject.records[]` 選填 `settings`（明文設定指紋），台灣版 HTML／PDF「所列紀錄」加「設定指紋」欄；05-console §3：連續性報表新增 `chain.prev_missing_now` 與 `log_sequence`（刪除跡象），紀錄列表每筆附 `writer_kind`（sdk／mcp_interceptor）；驗證器報告新增「三段比對」（部署者所存設定 ↔ 載入設定 ↔ 動作，只呈現異同、不影響結論） |
+| v0.1.4 | 2026-12-09 | 定稿（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包格式皆不變；**收件規則放寬**：v0.1.2 起 422 之「共享代理人缺對方代碼」改為照收） | 02 §3 第 8a 項：缺代碼者照收並標 `party_inferred: "agent_registration"`（推定），標了不符之代碼仍 `422 party_tag_mismatch`；調閱、連續性報表、證明書標示「推定」（02 §3 推定表） |
+| v0.1.5 | 2026-12-09 | **純增補**（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包、保管事件格式與驗證規則皆不變） | 06-certificate §1：`issuance.signer.key_protection`（`level`／`module`／`provider`／`key_version`；ADR Ledger 自述、驗證器照列不影響結論），HTML／PDF 封面與印章區加「金鑰保護等級」；`legal_basis` 文字「改以許可憑證」→「另以許可憑證」並加證明效力來源一句（`content` 其餘不變）；`GET /v1/keys` 每把金鑰、公開鏡像 `keys.json`、官網 `/keys/keys.json` 加同名欄位（新增欄位，既有欄位不變）。實作：ADR Ledger 日誌金鑰與區域總樹金鑰可改由 Cloud KMS（`EC_SIGN_ED25519`、SOFTWARE）簽章，簽章位元組與同一金鑰之軟體簽章相同（Ed25519 決定性） |

@@ -1,0 +1,24 @@
+{
+  "spec": "adr-ledger/0.1",
+  "type": "original",
+  "record": {
+    "schema_version": "0.1",
+    "canonicalization": "jcs-1/nfc",
+    "tenant_id": "tn_demodemodemodemo",
+    "vendor_id": "vd_aivendoraivendor",
+    "deployer_id": "dp_shopshopshopshop",
+    "agent_id": "ag_servicebotservic",
+    "home_region": "tw",
+    "sdk_version": "ts/0.1.0",
+    "phase": "result",
+    "action_class": "payment",
+    "intent_hash": "e7b2bd2b5c83eb4f4fa949b63ef8befaf280c954c226723c5345f35fc6e00927",
+    "result_status": "success",
+    "result_payload_hash": "b5ddd7bdb304df9cdd6cfb406760c97b65b5775067462ea88a607893d973b1d3",
+    "trace_id": "trace-7f3a-0001",
+    "session_id": "sess-20261208-0042",
+    "client_time": "2026-12-08T02:00:28.000Z",
+    "prev_hash": "e7b2bd2b5c83eb4f4fa949b63ef8befaf280c954c226723c5345f35fc6e00927"
+  },
+  "salt": "Cyb92DTSnjt-XkmwJL7QixMLt3cUS2jVQQi2QYfbvA8"
+}

@@ -1,0 +1,94 @@
+{
+  "profile": "jcs-1/nfc",
+  "ok": [
+    {
+      "name": "key ordering by UTF-16 code units",
+      "input": {
+        "b": 1,
+        "a": 2,
+        "€": 3,
+        "😀": 4,
+        "דּ": 5,
+        "A": 6
+      },
+      "canonical": "{\"A\":6,\"a\":2,\"b\":1,\"דּ\":5,\"€\":3,\"😀\":4}"
+    },
+    {
+      "name": "nested arrays and literals",
+      "input": {
+        "z": [
+          true,
+          false,
+          null,
+          {
+            "y": "x",
+            "x": []
+          }
+        ],
+        "a": {}
+      },
+      "canonical": "{\"a\":{},\"z\":[true,false,null,{\"x\":[],\"y\":\"x\"}]}"
+    },
+    {
+      "name": "NFC: decomposed e + combining acute becomes U+00E9",
+      "input": {
+        "name": "Café"
+      },
+      "canonical": "{\"name\":\"Café\"}"
+    },
+    {
+      "name": "NFC applies to member names too",
+      "input": {
+        "é": "v"
+      },
+      "canonical": "{\"é\":\"v\"}"
+    },
+    {
+      "name": "string escaping",
+      "input": {
+        "s": "\u0000\b\t\n\f\r\"\\/\u001f "
+      },
+      "canonical": "{\"s\":\"\\u0000\\b\\t\\n\\f\\r\\\"\\\\/\\u001f \"}"
+    },
+    {
+      "name": "integers incl. bounds and negative zero",
+      "input": {
+        "a": 0,
+        "b": 0,
+        "c": 9007199254740991,
+        "d": -9007199254740991
+      },
+      "canonical": "{\"a\":0,\"b\":0,\"c\":9007199254740991,\"d\":-9007199254740991}"
+    },
+    {
+      "name": "amount as string (floats must be strings)",
+      "input": {
+        "amount": "1999.50",
+        "currency": "TWD"
+      },
+      "canonical": "{\"amount\":\"1999.50\",\"currency\":\"TWD\"}"
+    }
+  ],
+  "errors": [
+    {
+      "name": "float rejected",
+      "input_json": "{\"t\":0.7}"
+    },
+    {
+      "name": "unsafe integer rejected",
+      "input_json": "{\"n\":9007199254740992}"
+    },
+    {
+      "name": "duplicate member after NFC rejected",
+      "input_json": "{\"\\u00e9\":1,\"e\\u0301\":2}"
+    },
+    {
+      "name": "reserved member $c rejected",
+      "input_json": "{\"$c\":\"x\"}"
+    },
+    {
+      "name": "lone surrogate rejected",
+      "input_json": "{\"s\":\"\\ud800\"}"
+    }
+  ]
+}

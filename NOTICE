@@ -1,0 +1,13 @@
+ADR Ledger
+Copyright 2026 ADR Ledger (company in formation) and contributors.
+Copyright will be assigned to the company once it is incorporated.
+
+This product includes software developed as part of the ADR Ledger project
+(record and proof-bundle format specification, core library, SDKs, MCP
+interceptor, anchor verification, offline verifier and examples).
+
+Third-party components bundled in distributed artifacts are listed in
+tools/verifier/THIRD_PARTY_NOTICES.md (@noble/hashes, @noble/curves; MIT).
+
+"ADR Ledger" and the ADR Ledger logo are trademarks of ADR Ledger and are not
+licensed under the Apache License 2.0 or the MIT License. See TRADEMARK.md.

@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+// adr-verify：ADR Ledger 開源驗證器（離線；不連線 ADR Ledger 的任何服務）。
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, relative } from 'node:path';
+import { parseArgs } from 'node:util';
+import { formatText } from './format.js';
+import { parseHeadersJson, parseTsaRootFile } from './l2l3.js';
+import { parseJsonStrict } from './strict-json.js';
+import { openEscrowFile, parseEscrowKey } from './escrow.js';
+import type { NamedJson } from './inputs.js';
+import { EXIT_CODE, verifyFiles, type CaseReport } from './verify.js';
+
+const USAGE = `用法：adr-verify [選項] <檔案…>
+
+  檔案可為證明包（type=proof_bundle）、原文包（type=original，含完整紀錄與鹽）、
+  完整紀錄 JSON 或存證證明書（certificate）；可一次給多筆（例：config／intent／result 三段），
+  自動配對並驗串接。任何 JSON 檔含重複鍵即視為格式錯誤（無法驗證）。
+
+第一步：比對 ADR Ledger 金鑰指紋。ADR Ledger 簽章所用金鑰須在驗證器內建清單，或以 --trust-key 指定
+  （指定前先與 ADR Ledger 公開之指紋——官網、公開鏡像、證明書——比對）；否則結論為「無法驗證」。
+
+選項：
+  -b, --bundle <檔>      指定證明包（可重複）
+  -r, --record <檔>      指定原文包或完整紀錄（可重複）
+      --salt <值>        該筆的鹽（base64url 或 64 位 hex；只有一筆原文時可用）
+      --m <值>           該筆的主秘密 m（同上；先以 HKDF 衍生鹽）
+      --trust-key <指紋> 信任之 ADR Ledger 金鑰指紋（SHA-256(公鑰) hex，可重複；含公開鏡像之區域 STH 金鑰）
+      --tsa-root <檔>    另行信任之 TSA 根憑證（PEM 或 DER，可重複）；預設只信內建根
+      --block-headers <檔>  比特幣區塊頭 JSON（{"<高度>": "<80 bytes hex>"}）；主網錨定必備
+                         （取自自有 Bitcoin Core 或兩個公開來源交叉比對；未給時，主網只採用能鏈回內建檢查點之證明包快照）
+      --mirror <檔或目錄>  公開樹根鏡像快照（adrl-mirror/1；可重複），參與跨證明包 STH 比對
+      --escrow <檔>      託管信封（可重複）：以 --escrow-key 解密取得原文包後一併驗證
+      --escrow-key <檔>  託管收件人私鑰檔（{"secret_key": "<base64url>"}；tools/escrow keygen 之輸出）
+      --bitcoin-network <mainnet|regtest>
+                         預設 mainnet；regtest 僅供示範，報告標示「不具證據力」
+      --strict           時間點（檢查 4）、錨定（檢查 5）未驗時，結論為「無法驗證」
+      --json             輸出機器可讀 JSON
+      --no-legend        不列各項檢查之白話說明
+  -h, --help
+
+結束碼：0 一致、1 不一致、2 無法驗證、64 用法或讀檔錯誤
+例：adr-verify bundle.json --record original.json --trust-key <ADR Ledger 公開之金鑰指紋>
+    adr-verify config.*.json intent.*.json result.*.json --trust-key <指紋> --json
+    adr-verify bundle.json --escrow envelope.json --escrow-key my-escrow-key.json --trust-key <指紋>
+    示範（demo 金鑰、regtest，不具證據力）：
+    adr-verify examples/demo/*.json --trust-key $(cut -d' ' -f2 examples/demo/trusted-keys.txt) \
+      --tsa-root examples/l2l3-demo/demo-tsa-root.crt \
+      --block-headers examples/l2l3-demo/block-headers.regtest.json --bitcoin-network regtest --strict`;
+
+async function main(argv: string[]): Promise<number> {
+  let args;
+  try {
+    args = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        bundle: { type: 'string', short: 'b', multiple: true },
+        record: { type: 'string', short: 'r', multiple: true },
+        salt: { type: 'string' },
+        m: { type: 'string' },
+        'trust-key': { type: 'string', multiple: true },
+        'tsa-root': { type: 'string', multiple: true },
+        'block-headers': { type: 'string' },
+        mirror: { type: 'string', multiple: true },
+        escrow: { type: 'string', multiple: true },
+        'escrow-key': { type: 'string' },
+        'bitcoin-network': { type: 'string' },
+        strict: { type: 'boolean' },
+        json: { type: 'boolean' },
+        'no-legend': { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n\n${USAGE}\n`);
+    return 64;
+  }
+  const v = args.values;
+  if (v.help) {
+    process.stdout.write(USAGE + '\n');
+    return 0;
+  }
+  const paths = [...(v.bundle ?? []), ...(v.record ?? []), ...args.positionals];
+  if (!paths.length && !(v.escrow ?? []).length) {
+    process.stderr.write(USAGE + '\n');
+    return 64;
+  }
+  if (v.salt !== undefined && v.m !== undefined) {
+    process.stderr.write('--salt 與 --m 只能擇一\n');
+    return 64;
+  }
+  const files: NamedJson[] = [];
+  for (const p of paths) {
+    try {
+      files.push(readJson(p, basename(p)));
+    } catch (e) {
+      process.stderr.write(`無法讀取 ${p}：${(e as Error).message}\n`);
+      return 64;
+    }
+  }
+  if ((v.escrow ?? []).length && v['escrow-key'] === undefined) {
+    process.stderr.write('--escrow 須搭配 --escrow-key\n');
+    return 64;
+  }
+  if (v['escrow-key'] !== undefined) {
+    let key: Uint8Array;
+    try {
+      key = parseEscrowKey(readFileSync(v['escrow-key'], 'utf8'));
+    } catch (e) {
+      process.stderr.write(`無法讀取託管私鑰 ${v['escrow-key']}：${(e as Error).message}\n`);
+      return 64;
+    }
+    for (const p of v.escrow ?? []) {
+      try {
+        files.push(await openEscrowFile(key, readJson(p, basename(p))));
+      } catch (e) {
+        process.stderr.write(`無法解密託管信封 ${p}：${(e as Error).message}\n`);
+        return 64;
+      }
+    }
+    key.fill(0);
+  }
+  const mirror: NamedJson[] = [];
+  for (const p of v.mirror ?? []) {
+    try {
+      mirror.push(...readMirror(p));
+    } catch (e) {
+      process.stderr.write(`無法讀取鏡像 ${p}：${(e as Error).message}\n`);
+      return 64;
+    }
+  }
+  const net = v['bitcoin-network'] ?? 'mainnet';
+  if (net !== 'mainnet' && net !== 'regtest') {
+    process.stderr.write(`--bitcoin-network 只接受 mainnet 或 regtest（得 ${net}）\n`);
+    return 64;
+  }
+  const extraTsaRoots: Uint8Array[] = [];
+  for (const p of v['tsa-root'] ?? []) {
+    try {
+      extraTsaRoots.push(...parseTsaRootFile(new Uint8Array(readFileSync(p))));
+    } catch (e) {
+      process.stderr.write(`無法讀取 TSA 根憑證 ${p}：${(e as Error).message}\n`);
+      return 64;
+    }
+  }
+  let blockHeaders: Record<number, string> | undefined;
+  if (v['block-headers'] !== undefined) {
+    try {
+      blockHeaders = parseHeadersJson(readFileSync(v['block-headers'], 'utf8'));
+    } catch (e) {
+      process.stderr.write(`無法讀取區塊頭 ${v['block-headers']}：${(e as Error).message}\n`);
+      return 64;
+    }
+  }
+  const secret = v.salt !== undefined ? { salt: v.salt } : v.m !== undefined ? { m: v.m } : undefined;
+  const report: CaseReport = await verifyFiles(
+    { files, ...(secret ? { secret } : {}) },
+    {
+      strict: !!v.strict,
+      ...(v['trust-key'] ? { trustedKeyFingerprints: v['trust-key'] } : {}),
+      extraTsaRoots,
+      bitcoinNetwork: net,
+      ...(blockHeaders ? { blockHeaders } : {}),
+      ...(mirror.length ? { mirror } : {}),
+    },
+  );
+  if (v.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + '\n');
+  return EXIT_CODE[report.verdict];
+}
+
+function readJson(path: string, name: string): NamedJson {
+  const { json, duplicateKeys } = parseJsonStrict(readFileSync(path, 'utf8'));
+  return { name, json, ...(duplicateKeys.length ? { duplicateKeys } : {}) };
+}
+
+/** 鏡像：單一檔或目錄（遞迴讀 *.json；ots/*.json 等無簽章資料者由驗證核心略過）。 */
+function readMirror(p: string): NamedJson[] {
+  if (!statSync(p).isDirectory()) return [readJson(p, basename(p))];
+  const out: NamedJson[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const full = join(d, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== '.git') walk(full);
+      } else if (e.name.endsWith('.json')) out.push(readJson(full, relative(p, full)));
+    }
+  };
+  walk(p);
+  return out;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => process.exit(code),
+  (e) => {
+    process.stderr.write(`驗證器內部錯誤：${(e as Error).stack ?? String(e)}\n`);
+    process.exit(70);
+  },
+);

@@ -1,0 +1,54 @@
+{
+  "turn1": {
+    "id": "chatcmpl-offline-1",
+    "object": "chat.completion",
+    "created": 1796700000,
+    "model": "gpt-5",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [{ "id": "call_offline_01", "type": "function", "function": { "name": "lookup_order", "arguments": "{\"order_id\":\"A1001\"}" } }]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": { "prompt_tokens": 380, "completion_tokens": 22, "total_tokens": 402 }
+  },
+  "turn2": {
+    "id": "chatcmpl-offline-2",
+    "object": "chat.completion",
+    "created": 1796700001,
+    "model": "gpt-5",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": null,
+          "tool_calls": [{ "id": "call_offline_02", "type": "function", "function": { "name": "issue_store_credit", "arguments": "{\"order_id\":\"A1001\",\"amount\":\"500\",\"reason\":\"shipping_delay_7d\"}" } }]
+        },
+        "finish_reason": "tool_calls"
+      }
+    ],
+    "usage": { "prompt_tokens": 460, "completion_tokens": 35, "total_tokens": 495 }
+  },
+  "turn3_done": {
+    "id": "chatcmpl-offline-3",
+    "object": "chat.completion",
+    "created": 1796700002,
+    "model": "gpt-5",
+    "choices": [{ "index": 0, "message": { "role": "assistant", "content": "已為您發放 500 元購物金，造成不便非常抱歉。" }, "finish_reason": "stop" }],
+    "usage": { "prompt_tokens": 540, "completion_tokens": 25, "total_tokens": 565 }
+  },
+  "turn3_blocked": {
+    "id": "chatcmpl-offline-3b",
+    "object": "chat.completion",
+    "created": 1796700002,
+    "model": "gpt-5",
+    "choices": [{ "index": 0, "message": { "role": "assistant", "content": "系統暫時無法發放購物金，已轉請真人客服盡快與您聯繫。" }, "finish_reason": "stop" }],
+    "usage": { "prompt_tokens": 540, "completion_tokens": 28, "total_tokens": 568 }
+  }
+}

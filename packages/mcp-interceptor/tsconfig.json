@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "paths": {
+      "@adr-ledger/core": ["../../packages/core/src/index.ts"],
+      "@adr-ledger/sdk": ["../../sdks/typescript/src/index.ts"]
+    },
+    "allowImportingTsExtensions": true
+  },
+  "include": ["src", "test", "examples"]
+}

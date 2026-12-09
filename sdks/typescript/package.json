@@ -1,0 +1,61 @@
+{
+  "name": "@adr-ledger/sdk",
+  "version": "0.1.0-preview",
+  "description": "ADR Ledger TypeScript SDK: record intent/result/config/heartbeat, local original store, fail-closed/open, receipt verification",
+  "keywords": [
+    "adr-ledger",
+    "ai-agent",
+    "agent",
+    "audit",
+    "evidence",
+    "tool-use",
+    "fail-closed",
+    "sdk"
+  ],
+  "license": "Apache-2.0",
+  "author": "ADR Ledger",
+  "type": "module",
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node ../../scripts/build-cjs.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "fake-ledger": "tsx test/fake-ledger/cli.ts",
+    "gen-cross-lang": "tsx scripts/gen-cross-lang.ts"
+  },
+  "dependencies": {
+    "@adr-ledger/core": "0.1.0-preview",
+    "@noble/hashes": "^2.0.0"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview"
+  }
+}

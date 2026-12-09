@@ -1,0 +1,4 @@
+# sdist: package sources, README, LICENSE only. Tests need the monorepo (spec vectors, Node fake ledger) and are not shipped.
+prune tests
+prune scripts
+exclude requirements*.lock

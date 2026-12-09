@@ -1,0 +1,60 @@
+{
+  "name": "@adr-ledger/mcp-interceptor",
+  "version": "0.1.0-preview",
+  "description": "ADR Ledger MCP interceptor: second write path for MCP tools/call (client wrapper, server middleware, stdio proxy) + reconciliation",
+  "keywords": [
+    "adr-ledger",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "audit",
+    "evidence",
+    "interceptor"
+  ],
+  "license": "Apache-2.0",
+  "author": "ADR Ledger",
+  "type": "module",
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "adrl-mcp-proxy": "./dist/proxy-cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node ../../scripts/build-cjs.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@adr-ledger/core": "0.1.0-preview",
+    "@adr-ledger/sdk": "0.1.0-preview",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview"
+  }
+}

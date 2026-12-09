@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this repository are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/)
+(pre-release tags while in technical preview).
+
+## [0.1.0-preview] - 2026-12-09
+
+First public technical preview.
+
+### Added
+- Record and proof-bundle format specification v0.1 (`docs/spec/`): records, submission, log, proof bundles,
+  anchoring, tenant console data, original escrow, evidence certificates; JSON Schemas, test vectors, OpenAPI
+  (SDK and verification paths).
+- `@adr-ledger/core` 0.1.0-preview: canonicalization (`jcs-1/nfc`), record hashing, RFC 6962 Merkle log,
+  Ed25519 signatures, HPKE escrow envelopes, reconcile tags.
+- `@adr-ledger/anchor-verify` 0.1.0: offline verification of RFC 3161 timestamps and OpenTimestamps anchors,
+  Bitcoin mainnet difficulty-period checkpoints.
+- `@adr-ledger/sdk` 0.1.0-preview (TypeScript) and `adr-ledger-sdk` 0.1.0rc0 (Python): atomic local original
+  store, fail-closed / fail-open policies, offline queue with ordered backfill, receipt verification, platform
+  mode, original escrow.
+- `@adr-ledger/mcp-interceptor` 0.1.0-preview: MCP client wrapper, server middleware and stdio proxy as a second
+  write path; local and ledger-side reconciliation.
+- `@adr-ledger/verifier` 0.1.0-preview (`adr-verify`): CLI and single-file offline web page.
+- `tools/escrow`: escrow recipient key generation and envelope opening.
+- Examples for Anthropic tool use, OpenAI Agents, LangGraph, MCP, plain HTTP and Python, runnable offline
+  against an in-memory fake ledger.
+- Developer documentation in Chinese and English (`docs/guide/`).
+
+### Notes
+- Tests that exercise the hosted ADR Ledger service implementation are not part of this repository; the SDK,
+  interceptor and examples are tested against the in-memory fake ledger (`sdks/typescript/test/fake-ledger`).

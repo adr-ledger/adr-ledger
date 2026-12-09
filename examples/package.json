@@ -1,0 +1,23 @@
+{
+  "name": "adr-ledger-examples",
+  "private": true,
+  "type": "module",
+  "description": "ADR Ledger framework integration examples (offline: scripted models / recorded responses). Not a workspace: has its own lockfile.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev-ledger": "tsx dev-ledger/cli.ts",
+    "test": "node run-tests.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@langchain/core": "^1.5.3",
+    "@langchain/langgraph": "^1.7.7",
+    "@openai/agents": "^0.23.1",
+    "openai": "^7.71.0",
+    "zod": "^4.6.7"
+  }
+}

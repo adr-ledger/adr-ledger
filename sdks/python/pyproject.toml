@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adr-ledger-sdk"
+# 0.1.0rc0 = the npm packages' 0.1.0-preview (PEP 440 has no "-preview" tag; pip normalises "0.1.0-preview" to 0.1.0rc0).
+# The wire-level SDK_VERSION ("py/0.1.0", frozen interface) is independent of this distribution version.
+version = "0.1.0rc0"
+description = "ADR Ledger Python SDK: record intent/result/config/heartbeat, local original store, fail-closed/open, receipt verification"
+readme = "README.md"
+requires-python = ">=3.10"
+# License not yet decided by the author (see sdks/python/README.md): Apache-2.0 is a placeholder for the preview build.
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "ADR Ledger" }]
+keywords = ["adr-ledger", "ai-agent", "audit", "evidence", "transparency-log", "tool-use"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security :: Cryptography",
+    "Topic :: System :: Logging",
+    "Typing :: Typed",
+]
+# Bounded: lower = oldest API used (Ed25519/X25519 private_bytes_raw, AESGCM), upper = next major
+# after the version tested (51.0.1, see requirements.lock). Raise the upper bound only after the test suite passes.
+dependencies = ["cryptography>=41,<52"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+adr_ledger = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

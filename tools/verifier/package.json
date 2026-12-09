@@ -1,0 +1,47 @@
+{
+  "name": "@adr-ledger/verifier",
+  "version": "0.1.0-preview",
+  "description": "ADR Ledger 開源驗證器（CLI＋離線網頁）：不經 ADR Ledger 之線上服務，驗證原文、Merkle 包含證明、ADR Ledger 簽章、時戳與錨定",
+  "keywords": [
+    "adr-ledger",
+    "verifier",
+    "evidence",
+    "merkle",
+    "rfc6962",
+    "rfc3161",
+    "opentimestamps",
+    "offline"
+  ],
+  "license": "MIT",
+  "author": "ADR Ledger",
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "adr-verify": "./dist/adr-verify.mjs"
+  },
+  "files": [
+    "dist/adr-verify.mjs",
+    "dist/adr-verify.html",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE-APACHE-2.0"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsx scripts/build.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:web": "tsx scripts/build.ts && node test/web-e2e.mjs",
+    "examples": "tsx scripts/gen-examples.ts",
+    "verify": "tsx src/cli.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview"
+  }
+}

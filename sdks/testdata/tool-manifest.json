@@ -1,0 +1,135 @@
+{
+  "description": "tool_manifest_hash = packages/core toolManifestHash({tools}) — tools sorted by name (UTF-16), JCS(NFC), SHA-256 (spec 05 §3). Generated; do not edit.",
+  "cases": [
+    {
+      "name": "registered manifest, unsorted list (console registration shape)",
+      "input": [
+        {
+          "name": "send_email",
+          "action_class": "send_message",
+          "risk_tier": 1
+        },
+        {
+          "name": "issue_store_credit",
+          "action_class": "payment",
+          "risk_tier": 3
+        },
+        {
+          "name": "lookup_order",
+          "action_class": "read_personal_data",
+          "risk_tier": 2
+        },
+        {
+          "name": "refund_order",
+          "action_class": "payment",
+          "risk_tier": 3
+        }
+      ],
+      "hash": "33d0dee96e8d3534fbffbe41b172eb2095eeb2112124831ddee256495fdaca33"
+    },
+    {
+      "name": "same manifest wrapped as {tools: [...]}",
+      "input": {
+        "tools": [
+          {
+            "name": "send_email",
+            "action_class": "send_message",
+            "risk_tier": 1
+          },
+          {
+            "name": "issue_store_credit",
+            "action_class": "payment",
+            "risk_tier": 3
+          },
+          {
+            "name": "lookup_order",
+            "action_class": "read_personal_data",
+            "risk_tier": 2
+          },
+          {
+            "name": "refund_order",
+            "action_class": "payment",
+            "risk_tier": 3
+          }
+        ]
+      },
+      "hash": "33d0dee96e8d3534fbffbe41b172eb2095eeb2112124831ddee256495fdaca33"
+    },
+    {
+      "name": "already sorted",
+      "input": [
+        {
+          "name": "issue_store_credit",
+          "action_class": "payment",
+          "risk_tier": 3
+        },
+        {
+          "name": "lookup_order",
+          "action_class": "read_personal_data",
+          "risk_tier": 2
+        },
+        {
+          "name": "refund_order",
+          "action_class": "payment",
+          "risk_tier": 3
+        },
+        {
+          "name": "send_email",
+          "action_class": "send_message",
+          "risk_tier": 1
+        }
+      ],
+      "hash": "33d0dee96e8d3534fbffbe41b172eb2095eeb2112124831ddee256495fdaca33"
+    },
+    {
+      "name": "empty list",
+      "input": [],
+      "hash": "fe2f3b4ef49492d81cb350fb689bf9f9dff6cfd1817d72d6ff9fe3350e3d5e6a"
+    },
+    {
+      "name": "extra fields are hashed as given",
+      "input": [
+        {
+          "name": "send_email",
+          "params": {
+            "to": "string",
+            "body": "string"
+          }
+        },
+        {
+          "name": "issue_store_credit",
+          "params": {
+            "amount": "string"
+          }
+        }
+      ],
+      "hash": "a5416dd1f468f4a6274e07b44d830bc605aa92489784e23edbd18aab8a8ad721"
+    },
+    {
+      "name": "sort is by UTF-16 code units (astral before U+FF5A), values NFC-normalized after sorting",
+      "input": [
+        {
+          "name": "ｚ_fullwidth_z",
+          "action_class": "other",
+          "risk_tier": 1
+        },
+        {
+          "name": "😀_emoji",
+          "action_class": "other",
+          "risk_tier": 1
+        },
+        {
+          "name": "café",
+          "action_class": "other",
+          "risk_tier": 2
+        },
+        {
+          "name": "café",
+          "action_class": "other",
+          "risk_tier": 3
+        }
+      ],
+      "hash": "b6edac831da4329ef2aac69b05912599d515b11cccfb71ae74dc65e05c2080de"
+    }
+  ]
+}

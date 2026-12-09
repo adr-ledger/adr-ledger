@@ -1,0 +1,38 @@
+{
+  "spec": "adr-ledger/0.1",
+  "type": "original",
+  "record": {
+    "schema_version": "0.1",
+    "canonicalization": "jcs-1/nfc",
+    "tenant_id": "tn_demodemodemodemo",
+    "vendor_id": "vd_aivendoraivendor",
+    "deployer_id": "dp_shopshopshopshop",
+    "agent_id": "ag_servicebotservic",
+    "home_region": "tw",
+    "sdk_version": "ts/0.1.0",
+    "phase": "intent",
+    "action_class": "payment",
+    "risk_tier": 2,
+    "human_in_loop": "none",
+    "approval_kind": "none",
+    "tool_manifest_hash": "87359a8eb74ce766985ce67fb863060059913cce1c3418536fb37168c8b83ce2",
+    "config_hash": "9443cbbfcc9ff93d18b10759217588bb23ae1812b4ca013375eff3d4f0f0f58b",
+    "system_prompt_hash": "a72b05eac6fb68e8fdecb92f1b664931463a8ec7646861d4931a26ef0d7ba3e3",
+    "policy_doc_hash": "0528cba543bd9ca14f4284b27d657b5947918ec3e46632439fcd8de51d628f54",
+    "input_summary_hash": "f5f61215283e0db3fa8a8e349afce0ae661ee61e5912d3ef28e4162980571cbd",
+    "tool_name": "issue_store_credit",
+    "parameters": {
+      "customer_ref": "C-1029",
+      "amount": "5000",
+      "currency": "TWD"
+    },
+    "amount": "500",
+    "currency": "TWD",
+    "counterparty": "C-1029",
+    "trace_id": "trace-7f3a-0001",
+    "session_id": "sess-20261208-0042",
+    "client_time": "2026-12-08T02:00:21.000Z",
+    "prev_hash": "f719638c14e752f402754e7900e8a058d12a794502760004f20cdbe4e1394803"
+  },
+  "salt": "mAidyK5zWPBW7l1mMlukgWERwAX9Bl3e-8pWs6kzna4"
+}

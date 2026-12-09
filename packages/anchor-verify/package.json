@@ -1,0 +1,26 @@
+{
+  "name": "@adr-ledger/anchor-verify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ADR Ledger L2/L3 offline verification (RFC 3161 TimeStampToken, OpenTimestamps) - pure, browser-compatible, synchronous",
+  "license": "Apache-2.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:network": "ADRL_NETWORK_TESTS=1 vitest run test/network.test.ts"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.0.0",
+    "@noble/hashes": "^2.0.0"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "turn1": {
+    "id": "msg_offline_01",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "content": [
+      { "type": "text", "text": "我先幫您查一下訂單 A1001。" },
+      { "type": "tool_use", "id": "toolu_offline_01", "name": "lookup_order", "input": { "order_id": "A1001" } }
+    ],
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": { "input_tokens": 412, "output_tokens": 58 }
+  },
+  "turn2": {
+    "id": "msg_offline_02",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "content": [
+      { "type": "text", "text": "訂單延遲了 7 天，依規定可補償 500 元購物金。" },
+      { "type": "tool_use", "id": "toolu_offline_02", "name": "issue_store_credit", "input": { "order_id": "A1001", "amount": "500", "reason": "shipping_delay_7d" } }
+    ],
+    "stop_reason": "tool_use",
+    "stop_sequence": null,
+    "usage": { "input_tokens": 530, "output_tokens": 71 }
+  },
+  "turn3_done": {
+    "id": "msg_offline_03",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "content": [{ "type": "text", "text": "已為您發放 500 元購物金，造成不便非常抱歉。" }],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": { "input_tokens": 640, "output_tokens": 30 }
+  },
+  "turn3_blocked": {
+    "id": "msg_offline_03b",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-opus-5-5",
+    "content": [{ "type": "text", "text": "系統暫時無法發放購物金，已轉請真人客服盡快與您聯繫。" }],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "usage": { "input_tokens": 640, "output_tokens": 34 }
+  }
+}

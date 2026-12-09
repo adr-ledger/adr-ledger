@@ -1,0 +1,12 @@
+# Runtime lock for adr-ledger-sdk (Python) — exact versions the test suite passed with .
+# Install reproducibly:  pip install -r requirements.lock && pip install --no-deps -e .
+#
+# How this file was produced (offline, 2026-12-08, Python 3.12.3, venv ~/.cache/adr-ledger/venv-b2):
+#   python -m venv .venv && . .venv/bin/activate
+#   pip install 'cryptography>=41,<52' 'pytest>=8,<10'
+#   pip freeze --exclude-editable          # runtime part below; test-only part in requirements-test.lock
+# No --hash lines: the build machine had no network to fetch the wheels. With network, regenerate with hashes:
+#   pip install pip-tools && pip-compile --generate-hashes --output-file requirements.lock pyproject.toml
+cffi==2.1.1
+cryptography==51.0.1
+pycparser==3.12

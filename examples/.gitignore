@@ -1,0 +1,4 @@
+# dev ledger 連線資訊（含代理人私鑰）、本機原文庫、範例輸出
+adrl-dev.json
+.adrl-stores/
+adrl-*-out/

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "lookup_order",
+    "description": "查詢訂單狀態",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "issue_store_credit",
+    "description": "發放購物金（單筆上限 1,000 元）",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "string",
+          "description": "新台幣金額（字串）"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "order_id",
+        "amount",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

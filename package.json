@@ -1,0 +1,36 @@
+{
+  "name": "adr-ledger",
+  "private": true,
+  "description": "ADR Ledger open-source components: record and proof-bundle format, core library, SDKs, MCP interceptor, offline verifier",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/anchor-verify",
+    "sdks/typescript",
+    "packages/mcp-interceptor"
+  ],
+  "scripts": {
+    "build": "node scripts/build-all.mjs",
+    "build:all": "node scripts/build-all.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present && npm run typecheck --prefix tools/verifier",
+    "test": "node scripts/test-all.mjs",
+    "test:all": "node scripts/test-all.mjs",
+    "test:python": "node scripts/test-all.mjs --skip-build --only python",
+    "spec:gen": "npm run spec:gen -w @adr-ledger/core",
+    "dev-ledger": "npm run dev-ledger --prefix examples",
+    "examples:test": "node examples/run-tests.mjs",
+    "pack:smoke": "node scripts/pack-smoke.mjs",
+    "scan": "node scripts/scan.mjs ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "5.9.3",
+    "vite": "^7.1.0",
+    "vitest": "4.1.12",
+    "yaml": "^2.9.1"
+  }
+}

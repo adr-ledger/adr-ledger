@@ -1,0 +1,535 @@
+openapi: 3.1.0
+info:
+  title: ADR Ledger core evidence service
+  version: 0.1.2
+  description: |
+    Spec v0.1.1 = v0.1 (frozen 2026-12-08) + additive addenda (see docs/spec/README.md 變更紀錄). Intake, append-only Merkle log (RFC 6962), signed receipts,
+    STH, inclusion/consistency proofs. Record schemas live in ./schemas (generated from code).
+    the tenant console (2026-12-08) added /v1/admin/parties, /v1/admin/tenants/{tenant_id}/parties, /v1/admin/outages and /v1/console/* (spec 05).
+    Later batches ADD paths (escrow added in original escrow, anchors, tenant console, certificates — the tenant console 後段, spec 06-certificate); existing paths do not change in v0.1.
+    v0.1.1: reconcile_tag while the tenant switch is off → 422 optional_field_disabled (was schema_invalid).
+    Review (2026-12-08) ADDED response fields only: POST /v1/escrow 409 escrow_conflict carries details.envelope_sha256 / details.uploaded_sha256.
+    v0.1.4 (2026-12-09) ADDED: escrow_format adr-escrow/2 (length-padded, spec 06-escrow §2.1); recipient-key revocation
+    POST /v1/admin/tenants/{tenant_id}/escrow-keys/{key_id}/revoke, 422 escrow_key_revoked, keys[].revoked (spec 06-escrow §4.1).
+    v0.1.2 (2026-12-08): POST /v1/records step 8a → 422 party_tag_mismatch when vendor_id / deployer_id do not match the
+    registration (spec 02 §3); console co_client visibility follows the agent's serves_party_id (spec 05 §1); ADR Ledger outage records are
+    signed with recorded_at / late_registered (spec 05 §3); escrow access events are written to the custody chain (spec 06-escrow §5).
+servers:
+  - url: http://localhost:8787
+security:
+  - tenantToken: []
+components:
+  securitySchemes:
+    tenantToken: { type: http, scheme: bearer, description: Tenant API token (dev). Production adds mTLS. }
+    adminToken: { type: http, scheme: bearer, description: Operator token for /v1/admin (dev only; production uses tenant console with MFA). }
+    consoleToken: { type: http, scheme: bearer, description: 'Party console token (adrl_c_…), issued per vendor/deployer party by /v1/admin/parties (spec 05). Production adds SSO/MFA.' }
+    sessionCookie: { type: apiKey, in: cookie, name: adrl_session, description: 'self-service browser session (HttpOnly). State-changing requests must also send the header X-ADRL-CSRF: 1.' }
+  schemas:
+    Hex64: { type: string, pattern: '^[0-9a-f]{64}$' }
+    ATime: { type: string, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$' }
+    Signature:
+      type: object
+      required: [key_id, alg, value]
+      properties:
+        key_id: { type: string }
+        alg: { const: Ed25519 }
+        value: { type: string, description: base64url Ed25519 signature (64 bytes) }
+    Envelope:
+      $ref: './schemas/envelope.schema.json'
+    SubmissionRecord:
+      oneOf:
+        - $ref: './schemas/record.intent.schema.json'
+        - $ref: './schemas/record.result.schema.json'
+        - $ref: './schemas/record.heartbeat.schema.json'
+        - $ref: './schemas/record.config.schema.json'
+        - $ref: './schemas/record.incident_notice.schema.json'
+    ReconcileSide:
+      type: object
+      description: the MCP interceptor. One record of a reconcile report item (A-visible data only).
+      properties:
+        seq: { type: integer }
+        record_hash: { $ref: '#/components/schemas/Hex64' }
+        agent_id: { type: string }
+        received_at: { type: string }
+        action_class: { type: [string, 'null'] }
+        late_submission: { type: boolean }
+    Receipt:
+      type: object
+      required: [payload, signature]
+      properties:
+        payload:
+          type: object
+          required: [spec, type, log_id, seq, tree_size, leaf_hash, record_hash, agent_id, signer_key_id, received_at, mmd_seconds, chain, mirrors]
+          properties:
+            spec: { const: adr-ledger/0.1 }
+            type: { const: receipt }
+            log_id: { type: string }
+            seq: { type: integer, minimum: 0 }
+            tree_size: { type: integer, minimum: 1 }
+            leaf_hash: { $ref: '#/components/schemas/Hex64' }
+            record_hash: { $ref: '#/components/schemas/Hex64' }
+            agent_id: { type: string }
+            signer_key_id: { type: string }
+            received_at: { $ref: '#/components/schemas/ATime' }
+            mmd_seconds: { type: integer }
+            chain:
+              type: object
+              properties:
+                prev: { enum: [genesis, found, foreign, not_yet_seen] }
+                fork: { type: boolean }
+            mirrors: { type: array, items: { type: string } }
+        signature: { $ref: '#/components/schemas/Signature' }
+    Sth:
+      type: object
+      required: [payload, signature]
+      properties:
+        payload:
+          type: object
+          required: [spec, type, log_id, tree_size, root_hash, timestamp]
+          properties:
+            spec: { const: adr-ledger/0.1 }
+            type: { const: sth }
+            log_id: { type: string }
+            tree_size: { type: integer, minimum: 0 }
+            root_hash: { $ref: '#/components/schemas/Hex64' }
+            timestamp: { $ref: '#/components/schemas/ATime' }
+        signature: { $ref: '#/components/schemas/Signature' }
+    EscrowEnvelope:
+      description: |
+        original escrow original escrow (adr-escrow/1). HPKE RFC 9180 base mode, DHKEM(X25519,HKDF-SHA256)/HKDF-SHA256/AES-128-GCM,
+        info = "adr-ledger/escrow/1", AAD = "adr-ledger/0.1/escrow\n" || JCS(all fields except enc, ct).
+        Plaintext = JCS({record, record_hash, record_secret}) - full record and its master secret m. A never holds the key.
+      type: object
+      additionalProperties: false
+      required: [spec, type, escrow_format, suite, tenant_id, agent_id, record_hash, recipient_key_id, enc, ct]
+      properties:
+        spec: { const: adr-ledger/0.1 }
+        type: { const: escrow }
+        escrow_format: { enum: [adr-escrow/1, adr-escrow/2], description: 'adr-escrow/2 (v0.1.4) = plaintext padded with 0x80 0x00.. to a multiple of 4096 bytes; ADR Ledger checks (len(ct) - 16) % 4096 == 0 (else 422 schema_invalid, problems [ct_padding])' }
+        suite: { const: hpke-base/x25519-hkdf-sha256/hkdf-sha256/aes-128-gcm }
+        tenant_id: { type: string }
+        agent_id: { type: string }
+        record_hash: { $ref: '#/components/schemas/Hex64' }
+        recipient_key_id: { $ref: '#/components/schemas/Hex64', description: 'SHA-256("adr-ledger/escrow-key/X25519\n" || public_key)' }
+        enc: { type: string, description: base64url HPKE encapsulated key (32 bytes) }
+        ct: { type: string, description: base64url AES-GCM ciphertext with tag }
+    EscrowMeta:
+      type: object
+      properties:
+        tenant_id: { type: string }
+        agent_id: { type: string }
+        record_hash: { $ref: '#/components/schemas/Hex64' }
+        recipient_key_id: { $ref: '#/components/schemas/Hex64' }
+        envelope_sha256: { $ref: '#/components/schemas/Hex64' }
+        size_bytes: { type: integer }
+        uploaded_at: { $ref: '#/components/schemas/ATime' }
+        logged_at_upload: { type: boolean, description: record_hash was already in the tenant log at upload time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          enum: [unauthorized, schema_invalid, tenant_mismatch, wrong_region, optional_field_disabled, unknown_agent, unknown_key, key_revoked, bad_signature, record_hash_conflict, unavailable, not_found, bad_request, escrow_conflict, unknown_recipient_key, party_tag_mismatch, escrow_key_revoked]
+        message: { type: string }
+        details: {}
+    ConsoleError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          enum: [unauthorized, forbidden, not_found, bad_request, conflict, idempotency_conflict, unavailable]
+        message: { type: string }
+        details: {}
+    CustodyEvent:
+      type: object
+      description: spec 05 §2. event_hash = SHA-256(JCS(event)); ADR Ledger signs "adr-ledger/0.1/custody_event\n" || JCS(event).
+      required: [event, event_hash, signature]
+      properties:
+        event:
+          type: object
+          required: [spec, type, log_id, seq, prev_event_hash, recorded_at, event_type, actor, parties, body]
+          properties:
+            spec: { const: adr-ledger/0.1 }
+            type: { const: custody_event }
+            log_id: { type: string }
+            seq: { type: integer, minimum: 0 }
+            prev_event_hash: { $ref: '#/components/schemas/Hex64' }
+            recorded_at: { $ref: '#/components/schemas/ATime' }
+            event_type: { enum: [record_accessed, dispute_notice_filed, dispute_notice_acknowledged, options_changed, agent_registered, agent_key_added, agent_key_revoked, tool_manifest_registered, party_linked] }
+            actor: { type: object, properties: { kind: { enum: [party, operator] }, party_id: { type: string } } }
+            parties: { type: array, items: { type: string } }
+            body: { type: object }
+        event_hash: { $ref: '#/components/schemas/Hex64' }
+        signature: { $ref: '#/components/schemas/Signature' }
+    DisputeNotice:
+      type: object
+      properties:
+        notice_id: { type: string }
+        tenant_id: { type: string }
+        log_id: { type: string }
+        filed_by: { type: string }
+        filed_at: { $ref: '#/components/schemas/ATime' }
+        preservation_from: { $ref: '#/components/schemas/ATime' }
+        records: { type: array, items: { type: object, properties: { seq: { type: integer }, record_hash: { $ref: '#/components/schemas/Hex64' } } } }
+        case_ref: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        letter_text: { type: string }
+        letter_hash: { $ref: '#/components/schemas/Hex64' }
+        custody_event: { type: object, properties: { seq: { type: integer }, event_hash: { $ref: '#/components/schemas/Hex64' } } }
+        recipients:
+          type: array
+          items:
+            type: object
+            properties:
+              party_id: { type: string }
+              delivery: { enum: [console, manual_required] }
+              acknowledged_at: { type: [string, 'null'] }
+              ack_custody_seq: { type: [integer, 'null'] }
+  parameters:
+    TenantId: { name: tenant_id, in: path, required: true, schema: { type: string } }
+    AgentId: { name: agent_id, in: path, required: true, schema: { type: string } }
+  responses:
+    ConsoleNotFound: { description: 'not_found — also returned when the caller has no role on the tenant / record (existence is not revealed)', content: { application/json: { schema: { $ref: '#/components/schemas/ConsoleError' } } } }
+    ConsoleForbidden: { description: forbidden — caller is a co-client (read-only) and the operation needs the owner, content: { application/json: { schema: { $ref: '#/components/schemas/ConsoleError' } } } }
+paths:
+  /healthz:
+    get:
+      security: []
+      summary: Liveness and DB reachability
+      responses:
+        '200': { description: ok }
+        '503': { description: database unavailable }
+  /v1/keys:
+    get:
+      security: []
+      summary: ADR Ledger log signing public keys (for receipts and STH)
+      responses:
+        '200':
+          description: key list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  region: { enum: [tw, us, eu] }
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key_id: { type: string }
+                        alg: { const: Ed25519 }
+                        public_key: { type: string }
+                        fingerprint: { $ref: '#/components/schemas/Hex64' }
+                        not_before: { $ref: '#/components/schemas/ATime' }
+                        not_after: { $ref: '#/components/schemas/ATime' }
+                        key_protection:
+                          description: 'v0.1.5: stated key protection (self-statement; verifiers list it, it never changes a verification result). Same shape as certificate issuance.signer.key_protection (spec 06 §1).'
+                          type: object
+                          properties:
+                            level: { type: string, enum: [SOFTWARE, HSM, FILE] }
+                            module: { type: [string, 'null'], description: 'e.g. FIPS 140-2 Level 1 (SOFTWARE); null for FILE' }
+                            provider: { type: string, description: 'e.g. Google Cloud KMS; file for FILE' }
+                            key_version: { type: string, description: 'full KMS CryptoKeyVersion resource name, or file' }
+  /v1/tenant:
+    get:
+      summary: Caller tenant info (active log, enabled optional fields incl. allow_reconcile_tag since the MCP interceptor)
+      responses:
+        '200': { description: tenant }
+  /v1/records:
+    post:
+      summary: Submit a record hash (intake). Returns a signed receipt.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Envelope' }
+      responses:
+        '201': { description: 'accepted, new leaf. v0.1.4: when the party was inferred from the agent registration, party_inferred ("agent_registration") and inferred_party {field, party_id, label} sit next to the receipt (the signed receipt itself is unchanged)', content: { application/json: { schema: { type: object, properties: { receipt: { $ref: '#/components/schemas/Receipt' }, party_inferred: { type: string, enum: [agent_registration] }, inferred_party: { type: object, properties: { field: { type: string, enum: [vendor_id, deployer_id] }, party_id: { type: string }, label: { type: string } } } } } } } }
+        '200': { description: idempotent replay, original receipt returned unchanged }
+        '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: tenant_mismatch / unknown_agent / unknown_key / key_revoked }
+        '409': { description: record_hash_conflict }
+        '422': { description: 'schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
+        '503': { description: unavailable (retry with the same envelope) }
+  /v1/records/{record_hash}:
+    get:
+      summary: Look up the receipt for a record hash in the caller's active log
+      parameters:
+        - { name: record_hash, in: path, required: true, schema: { $ref: '#/components/schemas/Hex64' } }
+      responses:
+        '200': { description: receipt }
+        '404': { description: not_found }
+  # ---- the MCP interceptor (additive, spec 01 §5 v0.1.1): reconcile_tag + SDK / MCP interceptor reconciliation ----
+  /v1/reconcile/report:
+    get:
+      summary: Reconcile the two write paths (agents with writer_kind sdk vs mcp_interceptor) by reconcile_tag
+      description: |
+        Groups the caller's tagged intent/result records by pair key (first 32 hex of reconcile_tag) and phase.
+        status: paired (both writers, same content half) / content_mismatch (both writers, different content
+        half) / sdk_only / interceptor_only / pending (unmatched but newer than settle_seconds). A never sees
+        trace ids or arguments. mcp_interceptor records are a second write path in the audited party's own
+        environment (independence limited); `limitations` states this in every report.
+      parameters:
+        - { name: since, in: query, required: false, schema: { type: string, format: date-time }, description: received_at >= since }
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time }, description: received_at < until }
+        - { name: settle_seconds, in: query, required: false, schema: { type: integer, minimum: 0, maximum: 86400, default: 30 } }
+        - { name: max_items, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 10000, default: 1000 } }
+      responses:
+        '200':
+          description: report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [log_id, generated_at, reconcile_tag_enabled, window, summary, truncated, items, writers, limitations]
+                properties:
+                  log_id: { type: string }
+                  generated_at: { type: string }
+                  reconcile_tag_enabled: { type: boolean }
+                  window: { type: object }
+                  summary:
+                    type: object
+                    properties:
+                      paired: { type: integer }
+                      content_mismatch: { type: integer }
+                      sdk_only: { type: integer }
+                      interceptor_only: { type: integer }
+                      pending: { type: integer }
+                      items: { type: integer }
+                      tagged_records: { type: integer }
+                  truncated: { type: boolean, description: items beyond max_items omitted; summary always counts all }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        pair_key: { type: string, pattern: '^[0-9a-f]{32}$' }
+                        phase: { enum: [intent, result] }
+                        status: { enum: [paired, content_mismatch, sdk_only, interceptor_only, pending] }
+                        duplicate: { type: boolean }
+                        sdk: { type: array, items: { $ref: '#/components/schemas/ReconcileSide' } }
+                        interceptor: { type: array, items: { $ref: '#/components/schemas/ReconcileSide' } }
+                  writers:
+                    type: array
+                    items: { type: object, properties: { agent_id: { type: string }, writer_kind: { enum: [sdk, mcp_interceptor] } } }
+                  limitations: { type: array, items: { type: string } }
+        '400': { description: bad_request }
+        '401': { description: unauthorized }
+  /v1/admin/tenants/{tenant_id}/reconcile:
+    post:
+      security: [{ adminToken: [] }]
+      summary: Tenant switch for the optional plaintext reconcile_tag (default off; off = 422 optional_field_disabled, v0.1.1). Same as the console option toggle — the change is written to the custody chain (options_changed)
+      parameters:
+        - { name: tenant_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [allow_reconcile_tag]
+              properties:
+                allow_reconcile_tag: { type: boolean }
+      responses:
+        '200': { description: '{allow_reconcile_tag}' }
+        '400': { description: bad_request }
+        '404': { description: not_found }
+  /v1/admin/agents/{agent_id}/writer-kind:
+    post:
+      security: [{ adminToken: [] }]
+      summary: Mark an agent identity as the primary SDK writer or the MCP interceptor (second write path). Each change is written to the custody chain (agent_writer_kind_changed)
+      parameters:
+        - { name: agent_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [writer_kind]
+              properties:
+                writer_kind: { enum: [sdk, mcp_interceptor], default: sdk }
+      responses:
+        '200': { description: '{agent_id, writer_kind}' }
+        '400': { description: bad_request }
+        '404': { description: not_found }
+  /v1/logs/{log_id}/sth:
+    get:
+      summary: Latest STH
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: sth, content: { application/json: { schema: { type: object, properties: { sth: { $ref: '#/components/schemas/Sth' } } } } } }
+        '404': { description: no STH yet }
+  /v1/logs/{log_id}/sth/{tree_size}:
+    get:
+      summary: STH issued at an exact tree size
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+        - { name: tree_size, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200': { description: sth }
+        '404': { description: no STH at that size }
+  /v1/logs/{log_id}/entries/{seq}:
+    get:
+      summary: Log entry (leaf_input JSON), leaf hash and receipt
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+        - { name: seq, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200': { description: entry }
+        '404': { description: not_found }
+  /v1/logs/{log_id}/proof/inclusion:
+    get:
+      summary: RFC 6962 inclusion proof for leaf seq in tree of tree_size (default latest STH)
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+        - { name: seq, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: tree_size, in: query, required: false, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200':
+          description: proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  seq: { type: integer }
+                  tree_size: { type: integer }
+                  leaf_hash: { $ref: '#/components/schemas/Hex64' }
+                  audit_path: { type: array, items: { $ref: '#/components/schemas/Hex64' } }
+                  sth: { $ref: '#/components/schemas/Sth' }
+        '400': { description: bad_request }
+  /v1/logs/{log_id}/proof/consistency:
+    get:
+      summary: RFC 6962 consistency proof between two tree sizes
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+        - { name: first, in: query, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: second, in: query, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  first: { type: integer }
+                  second: { type: integer }
+                  proof: { type: array, items: { $ref: '#/components/schemas/Hex64' } }
+        '400': { description: bad_request }
+  /v1/escrow/keys:
+    get:
+      summary: Registered escrow recipient public keys of the caller tenant (newest = active). SDKs pin their own copy; this is for comparison.
+      responses:
+        '200':
+          description: keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        key_id: { $ref: '#/components/schemas/Hex64' }
+                        public_key: { type: string }
+                        holder: { enum: [deployer, customer] }
+                        registered_at: { $ref: '#/components/schemas/ATime' }
+                        active: { type: boolean, description: 'newest registered key that is not revoked (v0.1.4)' }
+                        revoked:
+                          description: 'v0.1.4: null, or the revocation (uploads sealed to this key → 422 escrow_key_revoked)'
+                          oneOf:
+                            - { type: 'null' }
+                            - type: object
+                              properties:
+                                revoked_at: { $ref: '#/components/schemas/ATime' }
+                                reason: { enum: [compromised, lost, rotated, other] }
+                                requested_by: { enum: [deployer, customer, operator] }
+  /v1/escrow:
+    post:
+      summary: Upload one escrow envelope (ciphertext only; append-only; idempotent on identical bytes)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EscrowEnvelope' }
+      responses:
+        '201': { description: stored, content: { application/json: { schema: { type: object, properties: { escrow: { $ref: '#/components/schemas/EscrowMeta' } } } } } }
+        '200': { description: idempotent replay (identical envelope already stored) }
+        '403': { description: tenant_mismatch / unknown_agent }
+        '409': { description: 'escrow_conflict (different ciphertext already stored for record_hash + key). details.envelope_sha256 = SHA-256 of the JCS text ADR Ledger holds, details.uploaded_sha256 = SHA-256 of the rejected upload (added; the SDK compares the former with its own envelope and raises escrow_conflict_mismatch)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '422': { description: 'schema_invalid / unknown_recipient_key / escrow_key_revoked (v0.1.4: sealed to a revoked recipient key; details {recipient_key_id, revoked_at, reason}; an identical replay of an envelope stored before the revocation still answers 200)' }
+        '503': { description: unavailable (retry the same envelope) }
+    get:
+      summary: List escrow metadata visible to the caller (no ciphertext). Logged in the access log.
+      parameters:
+        - { name: after, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        '200': { description: '{items, total, truncated, next_after}' }
+  /v1/escrow/reconciliation:
+    get:
+      summary: Escrow vs log reconciliation for the caller tenant (escrow without hash / hash without escrow), real counts plus capped lists
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 1000 } }
+      responses:
+        '200': { description: report }
+  /v1/escrow/{record_hash}:
+    get:
+      summary: Download escrow envelope(s) for a record (owner tenant, or deployer-side tenant in V+D). Every attempt is logged in escrow.access_events; a successful download is also written to the owning log's custody chain (escrow_downloaded) before data is returned.
+      parameters:
+        - { name: record_hash, in: path, required: true, schema: { $ref: '#/components/schemas/Hex64' } }
+      responses:
+        '200': { description: '{items: [{meta, envelope}]}' }
+        '404': { description: not_found (also returned when the caller has no access) }
+  /v1/admin/tenants:
+    post:
+      security: [{ adminToken: [] }]
+      summary: Create tenant (ADR Ledger-issued id), its active log and an API token (returned once)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                vendor_id: { type: string }
+                deployer_id: { type: string }
+                allow_data_categories: { type: boolean, default: false }
+                allow_recipient_domain: { type: boolean, default: false }
+                label: { type: string, maxLength: 200, description: Stored only in the accounts schema }
+      responses:
+        '201': { description: '{tenant_id, log_id, api_token}' }
+  /v1/admin/tenants/{tenant_id}/agents:
+    post:
+      security: [{ adminToken: [] }]
+      summary: Register an agent and its first public key
+      parameters:
+        - { name: tenant_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [public_key]
+              properties:
+                public_key: { type: string, description: base64url raw Ed25519 public key (32 bytes) }
+                label: { type: string, maxLength: 200 }
+      responses:
+        '201': { description: '{agent_id, key_id}' }
+  /v1/admin/agent-keys/{key_id}/revoke:
+    post:
+      security: [{ adminToken: [] }]
+      summary: Revoke an agent key (future submissions with it are rejected; past entries stay)
+      parameters:
+        - { name: key_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: revoked }

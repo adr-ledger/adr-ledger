@@ -1,0 +1,895 @@
+// LedgerClient — the SDK core (frozen interface: sdks/README.md).
+//
+// Every record* call runs under one in-process lock, in this order:
+//   1. build the full record (prev_hash = local chain head), new 32-byte m, salt = deriveSalt(m),
+//      record_hash = SHA-256(JCS(record) || salt), sign both submission variants (sync / late);
+//   2. ONE SQLite transaction: insert {full record, m, both envelopes} + advance chain head (durable);
+//      if this fails nothing is sent (StoreWriteError);
+//   3. drain older queued records first (original order, late_submission=true);
+//   4. send this record synchronously (sync variant) and verify the receipt;
+//   5. on failure apply the fail policy (intent only): closed -> FailClosedError + automatic
+//      "not_executed" result; open -> stays queued, background flush sends it later as late.
+
+import {
+  computeRecordHash,
+  deriveSalt,
+  fromB64url,
+  newRecordSecret,
+  signObject,
+  SoftwareEd25519Signer,
+  toB64url,
+  ZERO_HASH,
+  canonicalizeToString,
+  CanonicalizationError,
+  keyFingerprint,
+  SPEC_ID,
+  verifySth,
+  verifyInclusionHex,
+  type Phase,
+  type Receipt,
+  type Signer,
+} from '@adr-ledger/core';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  FailClosedError,
+  LedgerRejectedError,
+  ReceiptInvalidError,
+  RecordInputError,
+  StoreWriteError,
+} from './errors.js';
+import { contentHash, isHex64, toolManifestContentHash } from './hashing.js';
+import { coerceNumbers } from './numbers.js';
+import { assembleFullRecord, buildSubmission } from './record.js';
+import { verifyReceiptAgainst, type Variant } from './receipt.js';
+import { ChainMovedError, OriginalStore, type StoredRecord } from './store.js';
+import { Transport } from './transport.js';
+import { EscrowWorker } from './escrow.js';
+import type {
+  ActionClass,
+  ConfigInput,
+  EscrowFlushReport,
+  EscrowPendingItem,
+  EvidencePackage,
+  FailMode,
+  FailPolicy,
+  FlushReport,
+  IncidentNoticeInput,
+  IntentInput,
+  LedgerClientOptions,
+  LedgerEvent,
+  OriginalBundle,
+  PinnedLedgerKey,
+  RecordHandle,
+  PlatformConfigInput,
+  ResultInput,
+} from './types.js';
+
+export const SDK_VERSION = 'ts/0.1.0';
+
+export const DEFAULT_FAIL_POLICY: Readonly<Record<ActionClass, FailMode>> = Object.freeze({
+  payment: 'closed',
+  delete: 'closed',
+  order: 'open',
+  send_message: 'open',
+  modify_record: 'open',
+  external_api: 'open',
+  file_write: 'open',
+  read_personal_data: 'open',
+  other: 'open',
+});
+
+export function effectiveFailPolicy(override?: FailPolicy): Record<ActionClass, FailMode> {
+  const out = { ...DEFAULT_FAIL_POLICY };
+  for (const [k, v] of Object.entries(override ?? {})) {
+    if (!(k in out)) throw new RecordInputError(`unknown action class in failPolicy: ${k}`);
+    if (v !== 'closed' && v !== 'open') throw new RecordInputError(`failPolicy.${k} must be "closed" or "open"`);
+    out[k as ActionClass] = v;
+  }
+  return out;
+}
+
+/** Context carried from the latest config record into every intent (persisted in the store). */
+interface ConfigContext {
+  config_hash: string;
+  tool_manifest_hash: string;
+  capture_policy_hash: string;
+  system_prompt_hash?: string;
+  policy_doc_hash?: string;
+  model_provider?: string;
+  model_id?: string;
+  model_version?: string;
+  fail_policy: Record<ActionClass, FailMode>;
+  /** 平台模式：最近一次 recordPlatformConfig 所載（無則不存在）。 */
+  platform_name?: string;
+  platform_agent_id?: string;
+  platform_agent_version?: string;
+}
+
+/** Hashed platform fields of a config record (平台模式). */
+interface PlatformConfigFields {
+  platform_name: string;
+  platform_agent_id: string;
+  platform_agent_version: string;
+  platform_operation: string;
+  platform_request_hash: string;
+  platform_response_hash: string;
+}
+
+type SendResult =
+  | { kind: 'submitted'; late: boolean; receipt: Receipt }
+  | { kind: 'unavailable'; detail: string }
+  | { kind: 'receipt_invalid'; detail: string }
+  | { kind: 'rejected'; detail: string };
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export class LedgerClient {
+  private readonly store: OriginalStore;
+  private readonly signer: Signer;
+  private readonly transport: Transport;
+  private readonly failPolicy: Record<ActionClass, FailMode>;
+  private readonly now: () => Date;
+  private readonly startedAt: number;
+  private lock: Promise<unknown> = Promise.resolve();
+  private ledgerKeys = new Map<string, Uint8Array>();
+  private keysPinnedByOption: boolean;
+  private recordsSinceHeartbeat = 0;
+  private timers: NodeJS.Timeout[] = [];
+  private breakerOpenUntil = 0;
+  private breakerFailures = 0;
+  private closed = false;
+  private readonly escrow: EscrowWorker | null = null;
+
+  private constructor(private readonly opts: LedgerClientOptions) {
+    this.failPolicy = effectiveFailPolicy(opts.failPolicy);
+    this.now = opts.now ?? (() => new Date());
+    this.startedAt = this.now().getTime();
+    this.signer =
+      'sign' in opts.signer ? opts.signer : new SoftwareEd25519Signer(opts.signer.keyId, opts.signer.secretKey);
+    this.transport = new Transport(opts.baseUrl, opts.apiToken, opts.timeoutMs ?? 5000, opts.fetch ?? fetch);
+    this.store = new OriginalStore(opts.storePath);
+    this.keysPinnedByOption = !!opts.ledgerKeys?.length;
+    const pins: PinnedLedgerKey[] = opts.ledgerKeys?.length
+      ? opts.ledgerKeys
+      : JSON.parse(this.store.getMeta('ledger_keys') ?? '[]');
+    for (const k of pins) this.ledgerKeys.set(k.key_id, fromB64url(k.public_key));
+    if (opts.escrow) {
+      try {
+        this.escrow = new EscrowWorker(opts.escrow, this.store, this.transport, { tenantId: opts.tenantId, agentId: opts.agentId }, (e) => this.emit(e), this.now);
+      } catch (e) {
+        this.store.close();
+        throw e;
+      }
+    }
+  }
+
+  /** Opens (or creates) the local store, then starts heartbeat and background flush timers. */
+  static async open(opts: LedgerClientOptions): Promise<LedgerClient> {
+    const c = new LedgerClient(opts);
+    await c.maybeReissueConfigForPolicy();
+    const hb = opts.heartbeatIntervalMs ?? 60_000;
+    if (hb > 0) c.timers.push(setInterval(() => void c.recordHeartbeat().catch((e) => c.emit({ type: 'heartbeat_error', detail: String(e) })), hb));
+    const fl = opts.flushIntervalMs ?? 5_000;
+    if (fl > 0) c.timers.push(setInterval(() => void (c.queueDepth() > 0 ? c.flush().catch(() => undefined) : undefined), fl));
+    for (const t of c.timers) t.unref();
+    return c;
+  }
+
+  // ------------------------------------------------------------------------------------------ public
+
+  get agentId(): string {
+    return this.opts.agentId;
+  }
+
+  get agentKeyId(): string {
+    return this.signer.keyId;
+  }
+
+  failModeFor(actionClass: ActionClass): FailMode {
+    return this.failPolicy[actionClass];
+  }
+
+  queueDepth(): number {
+    return this.store.countPending(this.opts.agentId);
+  }
+
+  async recordConfig(input: ConfigInput): Promise<RecordHandle> {
+    return this.locked(() => this.recordConfigLocked(input, undefined));
+  }
+
+  /**
+   * 平台模式：把一次「呼叫雲端代理人平台 API 建立／修改代理人設定」的請求與回應記成一筆 config，
+   * 含平台回傳的版本號。之後每筆 intent 以 `platform` 帶入執行時平台回報的版本；與此設定不同時發
+   * `platform_version_unrecorded` 事件（驗證器三段比對 compare.platform 亦會標示）。
+   * tool_manifest／capture_policy（或其 _hash）未給時沿用目前設定；第一次呼叫必須給。
+   */
+  async recordPlatformConfig(input: PlatformConfigInput): Promise<RecordHandle> {
+    return this.locked(async () => {
+      for (const f of ['platform_name', 'platform_agent_id', 'platform_agent_version', 'platform_operation'] as const) {
+        const v = input[f];
+        if (typeof v !== 'string' || v.length === 0) throw new RecordInputError(`${f} must be a non-empty string`);
+      }
+      if (input.platform_request === undefined || input.platform_response === undefined) {
+        throw new RecordInputError('platform_request and platform_response are required (the API call being recorded)');
+      }
+      const ctx = this.context();
+      const cfg: ConfigInput = { ...input };
+      for (const k of ['platform_name', 'platform_agent_id', 'platform_agent_version', 'platform_operation', 'platform_request', 'platform_response']) {
+        delete (cfg as Record<string, unknown>)[k];
+      }
+      if (cfg.tool_manifest === undefined && cfg.tool_manifest_hash === undefined) cfg.tool_manifest_hash = ctx?.tool_manifest_hash;
+      if (cfg.capture_policy === undefined && cfg.capture_policy_hash === undefined) cfg.capture_policy_hash = ctx?.capture_policy_hash;
+      const includeRaw = this.opts.includeRawPlatformPayload ?? true;
+      if (includeRaw) cfg.ext = { ...(input.ext ?? {}), platform_request: input.platform_request, platform_response: input.platform_response };
+      const platform: PlatformConfigFields = {
+        platform_name: input.platform_name,
+        platform_agent_id: input.platform_agent_id,
+        platform_agent_version: input.platform_agent_version,
+        platform_operation: input.platform_operation,
+        platform_request_hash: contentHash(input.platform_request),
+        platform_response_hash: contentHash(input.platform_response),
+      };
+      return this.recordConfigLocked(cfg, 'platform_api', platform);
+    });
+  }
+
+  async recordIntent(input: IntentInput): Promise<RecordHandle> {
+    return this.locked(async () => {
+      const ctx = this.context();
+      if (!ctx) throw new RecordInputError('recordConfig() must be called once before the first intent');
+      const plain: Record<string, unknown> = {
+        ...this.commonPlain('intent'),
+        action_class: input.action_class,
+        risk_tier: input.risk_tier,
+        human_in_loop: input.human_in_loop,
+        approval_kind: input.approval_kind,
+        error_correction_offered: input.error_correction_offered,
+        tool_manifest_hash: ctx.tool_manifest_hash,
+        capture_policy_hash: ctx.capture_policy_hash,
+        config_hash: ctx.config_hash,
+        ...optionalPlain(input),
+      };
+      if (input.input_summary !== undefined && input.input_summary_hash !== undefined) {
+        throw new RecordInputError('give input_summary or input_summary_hash, not both');
+      }
+      const hashed: Record<string, unknown> = {
+        model_provider: ctx.model_provider,
+        model_id: ctx.model_id,
+        model_version: ctx.model_version,
+        system_prompt_hash: ctx.system_prompt_hash,
+        policy_doc_hash: ctx.policy_doc_hash,
+        tool_name: input.tool_name,
+        endpoint: input.endpoint,
+        parameters: input.parameters,
+        amount: input.amount,
+        currency: input.currency,
+        counterparty: input.counterparty,
+        ...(input.approval ?? {}),
+        input_summary_hash: input.input_summary !== undefined ? contentHash(input.input_summary) : input.input_summary_hash,
+        trace_id: input.trace_id,
+        session_id: input.session_id,
+        parent_action_seq: input.parent_action_seq,
+        pre_state_hash: input.pre_state_hash,
+        ...platformRuntimeFields(input.platform, ctx),
+        ...(input.fields ?? {}),
+        ext: input.ext,
+      };
+      if (input.platform) {
+        const p = hashed as Record<string, unknown>;
+        if (ctx.platform_agent_version !== undefined && (p.platform_agent_version !== ctx.platform_agent_version || p.platform_agent_id !== ctx.platform_agent_id)) {
+          this.emit({
+            type: 'platform_version_unrecorded',
+            detail: `platform reported ${String(p.platform_agent_id)}@${String(p.platform_agent_version)} but the last recorded config has ${ctx.platform_agent_id}@${ctx.platform_agent_version}; that setting was not recorded by the SDK (console change?)`,
+          });
+        }
+      }
+      const row = await this.createRecord('intent', plain, hashed, input.action_class);
+      const res = await this.deliverNew(row, this.failPolicy[input.action_class] === 'closed');
+      if (res.kind === 'submitted') return this.handle(row.record_hash);
+      if (this.failPolicy[input.action_class] === 'closed') {
+        const reason = res.kind === 'rejected' ? 'rejected' : res.kind === 'receipt_invalid' ? 'receipt_invalid' : 'unavailable';
+        // Evidence that the action was NOT executed; queued (ADR Ledger is unavailable) and late-submitted later.
+        const blocked = res.kind === 'rejected'
+          ? null
+          : await this.createResultLocked(row, { result_status: 'not_executed', error: `ledger_${reason}_fail_closed` }, false);
+        const h = this.handle(row.record_hash);
+        this.emit({ type: 'fail_closed', record_hash: row.record_hash, detail: `${reason}: ${res.detail}` });
+        const Cls = res.kind === 'rejected' ? LedgerRejectedError : FailClosedError;
+        throw new Cls(
+          `ADR Ledger ${reason} for fail-closed action_class=${input.action_class}; the action must not be executed (${res.detail})`,
+          h,
+          reason,
+          blocked ? this.handle(blocked.record_hash) : null,
+        );
+      }
+      return this.handle(row.record_hash);
+    });
+  }
+
+  async recordResult(intent: RecordHandle | string, input: ResultInput): Promise<RecordHandle> {
+    return this.locked(async () => {
+      const intentHash = typeof intent === 'string' ? intent : intent.record_hash;
+      if (!isHex64(intentHash)) throw new RecordInputError('intent must be a RecordHandle or a 64-hex record_hash');
+      const row = this.store.get(intentHash);
+      if (row && row.phase !== 'intent') throw new RecordInputError(`record ${intentHash} is a ${row.phase}, not an intent`);
+      const res = await this.createResultLocked(
+        row ?? { record_hash: intentHash, action_class: input.action_class ?? null, receipt: null },
+        input,
+        true,
+      );
+      return this.handle(res.record_hash);
+    });
+  }
+
+  async recordHeartbeat(): Promise<RecordHandle> {
+    return this.locked(async () => {
+      const plain = {
+        ...this.commonPlain('heartbeat'),
+        records_since_last: this.recordsSinceHeartbeat,
+        queue_depth: this.queueDepth(),
+        agent_uptime: Math.max(0, Math.floor((this.now().getTime() - this.startedAt) / 1000)),
+      };
+      const row = await this.createRecord('heartbeat', plain, {}, null);
+      this.recordsSinceHeartbeat = 0;
+      await this.deliverNew(row);
+      return this.handle(row.record_hash);
+    });
+  }
+
+  async recordIncidentNotice(input: IncidentNoticeInput): Promise<RecordHandle> {
+    return this.locked(async () => {
+      for (const h of input.related_record_hashes ?? []) if (!isHex64(h)) throw new RecordInputError(`related_record_hashes: ${h} is not a hex64 hash`);
+      const hashed = {
+        discovered_at: input.discovered_at,
+        notified_at: input.notified_at,
+        notified_party: input.notified_party,
+        notice_content_hash: input.notice_content !== undefined ? contentHash(input.notice_content) : input.notice_content_hash,
+        related_record_hashes: input.related_record_hashes,
+        ...(input.fields ?? {}),
+        ext: input.ext,
+      };
+      const row = await this.createRecord('incident_notice', this.commonPlain('incident_notice'), hashed, null);
+      await this.deliverNew(row);
+      return this.handle(row.record_hash);
+    });
+  }
+
+  /** Sends queued records in original order (late_submission=true). Stops at the first unavailability. */
+  async flush(): Promise<FlushReport> {
+    return this.locked(() => this.flushLocked());
+  }
+
+  /** Headers that carry the receipt into the outbound action . */
+  attestHeaders(h: RecordHandle): Record<string, string> {
+    const out: Record<string, string> = { 'X-Attest-Record': h.record_hash };
+    if (h.log_id !== null && h.seq !== null) out['X-Attest-Seq'] = `${h.log_id}/${h.seq}`;
+    return out;
+  }
+
+  getRecord(recordHash: string): RecordHandle | null {
+    return this.store.get(recordHash) ? this.handle(recordHash) : null;
+  }
+
+  /** Original package (spec 04 §1): full record + salt (= deriveSalt(m)); m is never exported. */
+  exportOriginal(recordHash: string): OriginalBundle {
+    const row = this.mustGet(recordHash);
+    return originalFromRow(row);
+  }
+
+  exportEvidence(recordHash: string): EvidencePackage {
+    const row = this.mustGet(recordHash);
+    return {
+      original: originalFromRow(row),
+      // submitted: the variant ADR Ledger holds; otherwise the late variant (queued records are always flushed as late).
+      envelope: envelopeOf(row, row.status === 'submitted' ? row.late_submission === 1 : true),
+      receipt: row.receipt ? (JSON.parse(row.receipt) as Receipt) : null,
+      agent_key: { key_id: this.signer.keyId, alg: 'Ed25519', public_key: toB64url(this.signer.publicKey) },
+    };
+  }
+
+  /** Writes <record_hash>.original.json and <record_hash>.evidence.json for every record of this agent. */
+  exportAll(dir: string): number {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let n = 0;
+    for (const row of this.store.all(this.opts.agentId)) {
+      writeFileSync(join(dir, `${row.record_hash}.original.json`), JSON.stringify(originalFromRow(row), null, 2), { mode: 0o600 });
+      writeFileSync(join(dir, `${row.record_hash}.evidence.json`), JSON.stringify(this.exportEvidence(row.record_hash), null, 2), { mode: 0o600 });
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * Assembles a proof bundle (spec 04 §2) for a submitted record from ADR Ledger's proof API and verifies the
+   * inclusion proof and STH signature locally. timestamps/anchors are empty until anchoring.
+   */
+  async fetchProofBundle(recordHash: string): Promise<Record<string, unknown>> {
+    const row = this.mustGet(recordHash);
+    if (row.status !== 'submitted' || !row.receipt) throw new RecordInputError('record has no verified receipt yet');
+    const receipt = JSON.parse(row.receipt) as Receipt;
+    const env = envelopeOf(row, row.late_submission === 1);
+    const p = receipt.payload;
+    const leafInput = { spec: SPEC_ID, log_id: p.log_id, seq: p.seq, received_at: p.received_at, record: env.record, submission_sig: env.signature };
+    const out = await this.transport.get(`/v1/logs/${p.log_id}/proof/inclusion?seq=${p.seq}`);
+    if (out.kind !== 'ok') throw new ReceiptInvalidError(`inclusion proof unavailable: ${JSON.stringify(out)}`, 'proof_unavailable');
+    const proof = out.body as { seq: number; tree_size: number; leaf_hash: string; audit_path: string[]; sth: any };
+    await this.ensureKeys();
+    const lk = (id: string) => this.ledgerKeys.get(id);
+    if (!verifySth(proof.sth, lk)) throw new ReceiptInvalidError('STH signature does not verify', 'bad_sth');
+    if (proof.sth.payload.tree_size !== proof.tree_size) throw new ReceiptInvalidError('inclusion tree_size != STH tree_size', 'bad_proof');
+    if (!verifyInclusionHex(p.leaf_hash, p.seq, proof.tree_size, proof.audit_path, proof.sth.payload.root_hash)) {
+      throw new ReceiptInvalidError('inclusion proof does not verify', 'bad_proof');
+    }
+    return {
+      spec: SPEC_ID,
+      type: 'proof_bundle',
+      created_at: this.now().toISOString(),
+      region: this.opts.homeRegion,
+      entry: { leaf_input: leafInput, leaf_hash: p.leaf_hash },
+      receipt,
+      inclusion: { seq: p.seq, tree_size: proof.tree_size, audit_path: proof.audit_path },
+      sth: proof.sth,
+      consistency: [],
+      timestamps: [],
+      anchors: [],
+      keys: {
+        a_log_keys: [...this.ledgerKeys.entries()].map(([key_id, pk]) => ({ key_id, alg: 'Ed25519', public_key: toB64url(pk) })),
+        agent_key: { key_id: this.signer.keyId, alg: 'Ed25519', public_key: toB64url(this.signer.publicKey) },
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ 原文加密託管 escrow (added)
+
+  /** Pinned escrow recipient key id (null when escrow is not configured). */
+  get escrowRecipientKeyId(): string | null {
+    return this.escrow?.recipientKeyId ?? null;
+  }
+
+  /** Records whose escrow is not yet sealed / delivered (empty when escrow is not configured). */
+  escrowPending(): EscrowPendingItem[] {
+    return this.escrow?.pending() ?? [];
+  }
+
+  /** Runs one escrow pass now (seal + deliver). Never affects records; ADR Ledger unavailability → stopped_reason. */
+  async flushEscrow(): Promise<EscrowFlushReport> {
+    if (!this.escrow) throw new RecordInputError('escrow is not configured');
+    return this.escrow.flush();
+  }
+
+  /** Sealed escrow envelope of a record (seals it now if needed) — for direct hand-over to the deployer. */
+  async exportEscrow(recordHash: string): Promise<Record<string, unknown>> {
+    if (!this.escrow) throw new RecordInputError('escrow is not configured');
+    return (await this.escrow.envelopeFor(recordHash)) as unknown as Record<string, unknown>;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    for (const t of this.timers) clearInterval(t);
+    await this.lock.catch(() => undefined);
+    await this.escrow?.stop();
+    this.store.close();
+  }
+
+  // ------------------------------------------------------------------------------------------ internals
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.closed) return Promise.reject(new Error('LedgerClient is closed'));
+    const run = this.lock.then(fn, fn);
+    this.lock = run.catch(() => undefined);
+    return run;
+  }
+
+  private emit(e: LedgerEvent): void {
+    try {
+      this.opts.onEvent?.(e);
+    } catch {
+      /* listener errors never break recording */
+    }
+    // 原文加密託管 hook point (sdks/README.md §4): escrow is kicked on 'stored' (seal) and when the hash lands at ADR Ledger (upload).
+    if (this.escrow && (e.type === 'stored' || e.type === 'submitted' || e.type === 'late_submitted' || e.type === 'recovered_receipt')) {
+      this.escrow.kick();
+    }
+  }
+
+  private commonPlain(phase: Phase): Record<string, unknown> {
+    return {
+      schema_version: '0.1',
+      canonicalization: 'jcs-1/nfc',
+      tenant_id: this.opts.tenantId,
+      vendor_id: this.opts.vendorId,
+      deployer_id: this.opts.deployerId,
+      agent_id: this.opts.agentId,
+      phase,
+      home_region: this.opts.homeRegion,
+      client_time: this.now().toISOString(),
+      sdk_version: SDK_VERSION,
+    };
+  }
+
+  private context(): ConfigContext | null {
+    const s = this.store.getMeta(`ctx:${this.opts.agentId}`);
+    return s ? (JSON.parse(s) as ConfigContext) : null;
+  }
+
+  private async maybeReissueConfigForPolicy(): Promise<void> {
+    const ctx = this.context();
+    if (!ctx) return;
+    if (canonicalizeToString(ctx.fail_policy) === canonicalizeToString(this.failPolicy)) return;
+    // fail policy overrides are part of the config record (SDK 必做 3): re-issue on change.
+    await this.locked(() =>
+      this.recordConfigLocked(
+        {
+          model_provider: ctx.model_provider,
+          model_id: ctx.model_id,
+          model_version: ctx.model_version,
+          system_prompt_hash: ctx.system_prompt_hash,
+          policy_doc_hash: ctx.policy_doc_hash,
+          tool_manifest_hash: ctx.tool_manifest_hash,
+          capture_policy_hash: ctx.capture_policy_hash,
+        },
+        'fail_policy_changed',
+      ),
+    );
+  }
+
+  private async recordConfigLocked(input: ConfigInput, changeReason: string | undefined, platform?: PlatformConfigFields): Promise<RecordHandle> {
+    const pick = (raw: unknown, hash: string | undefined, name: string): string | undefined => {
+      if (raw !== undefined && hash !== undefined) throw new RecordInputError(`give ${name} or ${name}_hash, not both`);
+      const h = raw !== undefined ? (name === 'tool_manifest' ? toolManifestContentHash(raw) : contentHash(raw)) : hash;
+      if (h !== undefined && !isHex64(h)) throw new RecordInputError(`${name}_hash must be 64 lowercase hex`);
+      return h;
+    };
+    const tool_manifest_hash = pick(input.tool_manifest, input.tool_manifest_hash, 'tool_manifest');
+    const capture_policy_hash = pick(input.capture_policy, input.capture_policy_hash, 'capture_policy');
+    if (!tool_manifest_hash) throw new RecordInputError('config requires tool_manifest or tool_manifest_hash');
+    if (!capture_policy_hash) throw new RecordInputError('config requires capture_policy or capture_policy_hash');
+    const system_prompt_hash = pick(input.system_prompt, input.system_prompt_hash, 'system_prompt');
+    const policy_doc_hash = pick(input.policy_doc, input.policy_doc_hash, 'policy_doc');
+    const plain = { ...this.commonPlain('config'), tool_manifest_hash, capture_policy_hash };
+    const hashed: Record<string, unknown> = {
+      model_provider: input.model_provider,
+      model_id: input.model_id,
+      model_version: input.model_version,
+      system_prompt_hash,
+      policy_doc_hash,
+      authorization_scope: input.authorization_scope,
+      fail_policy: this.failPolicy,
+      change_reason: changeReason,
+      ...(platform ?? {}),
+      ...(input.fields ?? {}),
+      ext: input.ext,
+    };
+    const ctxOf = (recordHash: string): ConfigContext => ({
+      config_hash: recordHash,
+      tool_manifest_hash,
+      capture_policy_hash,
+      system_prompt_hash,
+      policy_doc_hash,
+      model_provider: input.model_provider,
+      model_id: input.model_id,
+      model_version: input.model_version,
+      fail_policy: this.failPolicy,
+      ...(platform
+        ? { platform_name: platform.platform_name, platform_agent_id: platform.platform_agent_id, platform_agent_version: platform.platform_agent_version }
+        : {}),
+    });
+    const row = await this.createRecord('config', plain, hashed, null, (h) => ({
+      [`ctx:${this.opts.agentId}`]: JSON.stringify(ctxOf(h)),
+    }));
+    await this.deliverNew(row);
+    return this.handle(row.record_hash);
+  }
+
+  private async createResultLocked(
+    intent: Pick<StoredRecord, 'record_hash' | 'action_class' | 'receipt'>,
+    input: ResultInput,
+    deliver: boolean,
+  ): Promise<StoredRecord> {
+    const actionClass = (intent.action_class ?? input.action_class) as ActionClass | null;
+    if (!actionClass) throw new RecordInputError('intent not in local store: pass action_class');
+    if (input.action_class && intent.action_class && input.action_class !== intent.action_class) {
+      throw new RecordInputError(`action_class ${input.action_class} differs from the intent's ${intent.action_class}`);
+    }
+    if (input.result !== undefined && input.result_payload_hash !== undefined) {
+      throw new RecordInputError('give result or result_payload_hash, not both');
+    }
+    const ctx = this.context();
+    const intentSeq = intent.receipt ? (JSON.parse(intent.receipt) as Receipt).payload.seq : undefined;
+    const plain = {
+      ...this.commonPlain('result'),
+      action_class: actionClass,
+      intent_hash: intent.record_hash,
+      intent_seq: intentSeq,
+      capture_policy_hash: ctx?.capture_policy_hash,
+      config_hash: ctx?.config_hash,
+      ...optionalPlain(input),
+    };
+    const includeRaw = this.opts.includeRawResult ?? true;
+    const ext = { ...(input.ext ?? {}) } as Record<string, unknown>;
+    if (includeRaw && input.result !== undefined) ext.result_payload = input.result;
+    const hashed: Record<string, unknown> = {
+      result_status: input.result_status,
+      result_payload_hash: input.result !== undefined ? contentHash(input.result) : input.result_payload_hash,
+      pre_state_hash: input.pre_state_hash,
+      post_state_hash: input.post_state_hash,
+      error: input.error,
+      trace_id: input.trace_id,
+      session_id: input.session_id,
+      ...(input.fields ?? {}),
+      ext: Object.keys(ext).length ? ext : undefined,
+    };
+    const row = await this.createRecord('result', plain, hashed, actionClass);
+    if (deliver) await this.deliverNew(row);
+    return row;
+  }
+
+  private async createRecord(
+    phase: Phase,
+    plainIn: Record<string, unknown>,
+    hashedIn: Record<string, unknown>,
+    actionClass: ActionClass | null,
+    metaFor?: (recordHash: string) => Record<string, string>,
+  ): Promise<StoredRecord> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const prev = this.store.chainHead(this.opts.agentId)?.head ?? ZERO_HASH;
+      const hashed = coerceNumbers(hashedIn) as Record<string, unknown>;
+      const full = assembleFullRecord(phase, { ...plainIn, prev_hash: prev }, hashed);
+      const m = this.opts._testHooks?.newSecret?.() ?? newRecordSecret();
+      let recordHash: string;
+      let fullText: string;
+      try {
+        fullText = canonicalizeToString(full);
+        recordHash = computeRecordHash(full, deriveSalt(m));
+      } catch (e) {
+        if (e instanceof CanonicalizationError) throw new RecordInputError(`record cannot be canonicalized: ${e.message}`);
+        throw e;
+      }
+      const subSync = buildSubmission(full, recordHash, false);
+      const subLate = buildSubmission(full, recordHash, true);
+      const sigSync = await signObject(this.signer, 'submission', subSync);
+      const sigLate = await signObject(this.signer, 'submission', subLate);
+      try {
+        this.store.insertRecord(
+          {
+            agent_id: this.opts.agentId,
+            record_hash: recordHash,
+            prev_hash: prev,
+            phase,
+            action_class: actionClass,
+            full_record: fullText,
+            record_secret: m,
+            submission: canonicalizeToString(subSync),
+            sig_sync: JSON.stringify(sigSync),
+            sig_late: JSON.stringify(sigLate),
+            created_at: this.now().toISOString(),
+          },
+          prev,
+          ZERO_HASH,
+          metaFor?.(recordHash),
+          this.opts._testHooks?.beforeCommit,
+        );
+      } catch (e) {
+        if (e instanceof ChainMovedError) continue; // another writer on the same store; rebuild on the new head
+        throw e;
+      }
+      if (phase !== 'heartbeat') this.recordsSinceHeartbeat++;
+      this.emit({ type: 'stored', record_hash: recordHash, detail: phase });
+      await this.opts._testHooks?.afterStore?.(recordHash);
+      return this.store.get(recordHash)!;
+    }
+    throw new StoreWriteError('chain head kept moving (is another process writing this agent?)');
+  }
+
+  /** Drains older queued records, then sends `row` synchronously (with retries). */
+  /**
+   * Circuit breaker: after ADR Ledger was unavailable, fail-open records skip the synchronous attempt for a
+   * back-off window (base, doubling, capped) and go straight to the queue, so an ADR Ledger outage does not add
+   * a timeout to every agent action. Fail-closed intents (`force`) always get a real attempt.
+   * flush() (explicit or background) ignores the breaker; any successful send closes it.
+   */
+  private breakerOpen(): boolean {
+    return Date.now() < this.breakerOpenUntil;
+  }
+
+  private noteAvailability(ok: boolean): void {
+    const base = this.opts.breakerBaseMs ?? 2000;
+    if (ok || base <= 0) {
+      this.breakerFailures = 0;
+      this.breakerOpenUntil = 0;
+      return;
+    }
+    this.breakerFailures++;
+    const wait = Math.min(this.opts.breakerMaxMs ?? 30_000, base * 2 ** Math.min(this.breakerFailures - 1, 20));
+    this.breakerOpenUntil = Date.now() + wait;
+  }
+
+  private async deliverNew(row: StoredRecord, force = false): Promise<SendResult> {
+    if (!force && this.breakerOpen()) {
+      this.emit({ type: 'queued', record_hash: row.record_hash, detail: 'circuit open (ADR Ledger recently unavailable)' });
+      return { kind: 'unavailable', detail: 'circuit open' };
+    }
+    const older = this.store.pending(this.opts.agentId).filter((r) => r.local_id < row.local_id);
+    if (older.length) {
+      const rep = await this.flushRows(older);
+      if (rep.stopped_reason) {
+        this.emit({ type: 'queued', record_hash: row.record_hash, detail: `queue not drained: ${rep.stopped_reason}` });
+        return { kind: rep.stopped_reason, detail: 'older queued records could not be delivered' };
+      }
+    }
+    const retries = this.opts.syncRetries ?? 1;
+    let res: SendResult = { kind: 'unavailable', detail: 'not attempted' };
+    for (let i = 0; i <= retries; i++) {
+      res = await this.sendRow(this.store.get(row.record_hash)!, false);
+      if (res.kind !== 'unavailable') break;
+      if (i < retries) await sleep(150 * (i + 1));
+    }
+    if (res.kind === 'unavailable' || res.kind === 'receipt_invalid') {
+      this.emit({ type: 'queued', record_hash: row.record_hash, detail: res.detail });
+    }
+    return res;
+  }
+
+  private async flushLocked(): Promise<FlushReport> {
+    return this.flushRows(this.store.pending(this.opts.agentId));
+  }
+
+  private async flushRows(rows: StoredRecord[]): Promise<FlushReport> {
+    let sent = 0;
+    let rejected = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const res = await this.sendRow(rows[i]!, true);
+      if (res.kind === 'submitted') sent++;
+      else if (res.kind === 'rejected') rejected++;
+      else return { sent, rejected, remaining: this.queueDepth(), stopped_reason: res.kind };
+    }
+    return { sent, rejected, remaining: this.queueDepth(), stopped_reason: null };
+  }
+
+  private async ensureKeys(): Promise<boolean> {
+    if (this.ledgerKeys.size > 0) return true;
+    const out = await this.transport.get('/v1/keys');
+    if (out.kind !== 'ok' || !Array.isArray(out.body?.keys)) return false;
+    const pins: PinnedLedgerKey[] = [];
+    for (const k of out.body.keys) {
+      if (k?.alg !== 'Ed25519' || typeof k.key_id !== 'string' || typeof k.public_key !== 'string') continue;
+      const pk = fromB64url(k.public_key);
+      if (pk.length !== 32) continue;
+      if (k.fingerprint && k.fingerprint !== keyFingerprint(pk)) continue;
+      pins.push({ key_id: k.key_id, public_key: k.public_key });
+    }
+    if (!pins.length) return false;
+    // Trust on first use: pinned in the store; later unknown key ids are refused (rotate via ledgerKeys option).
+    this.store.setMeta('ledger_keys', JSON.stringify(pins));
+    for (const k of pins) this.ledgerKeys.set(k.key_id, fromB64url(k.public_key));
+    return true;
+  }
+
+  private async sendRow(row: StoredRecord, late: boolean): Promise<SendResult> {
+    const env = envelopeOf(row, late);
+    const out = await this.transport.postRecord(env);
+    await this.opts._testHooks?.afterSend?.(row.record_hash);
+    let receiptBody: unknown;
+    if (out.kind === 'ok') {
+      receiptBody = out.body?.receipt ?? out.body;
+    } else if (out.kind === 'conflict') {
+      // Same record_hash already in ADR Ledger's log with the other signed variant (e.g. the sync attempt was
+      // committed but its response was lost). Fetch what ADR Ledger holds and verify it against our variants.
+      const got = await this.transport.getRecord(row.record_hash);
+      if (got.kind !== 'ok') {
+        const detail = `409 then lookup ${got.kind}`;
+        this.store.noteAttempt(row.record_hash, detail);
+        if (got.kind === 'unavailable') this.noteAvailability(false);
+        return got.kind === 'unavailable' ? { kind: 'unavailable', detail } : { kind: 'receipt_invalid', detail };
+      }
+      receiptBody = got.body?.receipt ?? got.body;
+      this.emit({ type: 'recovered_receipt', record_hash: row.record_hash });
+    } else if (out.kind === 'unavailable') {
+      this.store.noteAttempt(row.record_hash, out.detail);
+      this.noteAvailability(false);
+      this.emit({ type: 'unavailable', record_hash: row.record_hash, detail: out.detail });
+      return { kind: 'unavailable', detail: out.detail };
+    } else if (out.kind === 'rejected') {
+      const detail = `${out.status} ${out.error}`;
+      this.store.noteAttempt(row.record_hash, detail);
+      this.store.markRejected(row.record_hash, detail);
+      this.emit({ type: 'rejected', record_hash: row.record_hash, detail });
+      return { kind: 'rejected', detail };
+    } else {
+      this.store.noteAttempt(row.record_hash, 'unexpected 404');
+      return { kind: 'unavailable', detail: 'unexpected 404 on POST /v1/records' };
+    }
+    if (!(await this.ensureKeys())) {
+      this.store.noteAttempt(row.record_hash, 'A keys unavailable');
+      return { kind: 'unavailable', detail: 'cannot fetch ADR Ledger log keys to verify receipt' };
+    }
+    try {
+      const v = verifyReceiptAgainst(
+        receiptBody,
+        [envelopeOf(row, false), envelopeOf(row, true)].map((e, i) => ({ late: i === 1, ...e }) as Variant),
+        { recordHash: row.record_hash, agentId: this.opts.agentId, signerKeyId: this.signer.keyId },
+        (id) => this.ledgerKeys.get(id),
+      );
+      this.store.markSubmitted(row.record_hash, v.late, JSON.stringify(v.receipt), this.now().toISOString());
+      this.noteAvailability(true);
+      this.emit({ type: v.late ? 'late_submitted' : 'submitted', record_hash: row.record_hash });
+      return { kind: 'submitted', late: v.late, receipt: v.receipt };
+    } catch (e) {
+      if (!(e instanceof ReceiptInvalidError)) throw e;
+      const detail = `receipt_invalid:${e.code}`;
+      this.store.noteAttempt(row.record_hash, detail);
+      this.emit({ type: 'receipt_invalid', record_hash: row.record_hash, detail: e.message });
+      return { kind: 'receipt_invalid', detail };
+    }
+  }
+
+  private mustGet(recordHash: string): StoredRecord {
+    const row = this.store.get(recordHash);
+    if (!row) throw new RecordInputError(`record ${recordHash} not in local store`);
+    return row;
+  }
+
+  private handle(recordHash: string): RecordHandle {
+    const row = this.mustGet(recordHash);
+    const receipt = row.receipt ? (JSON.parse(row.receipt) as Receipt) : null;
+    return {
+      record_hash: row.record_hash,
+      phase: row.phase as RecordHandle['phase'],
+      action_class: (row.action_class as ActionClass | null) ?? null,
+      local_id: row.local_id,
+      status: row.status === 'pending' ? 'queued' : row.status,
+      late_submission: row.late_submission === 1,
+      receipt,
+      log_id: receipt?.payload.log_id ?? null,
+      seq: receipt?.payload.seq ?? null,
+    };
+  }
+}
+
+/** Hashed intent fields of the platform-reported runtime versions (平台模式). */
+function platformRuntimeFields(p: IntentInput['platform'], ctx: ConfigContext): Record<string, unknown> {
+  if (!p) return {};
+  if (typeof p.platform_agent_version !== 'string' || p.platform_agent_version.length === 0) {
+    throw new RecordInputError('platform.platform_agent_version must be a non-empty string');
+  }
+  const name = p.platform_name ?? ctx.platform_name;
+  const id = p.platform_agent_id ?? ctx.platform_agent_id;
+  if (name === undefined || id === undefined) throw new RecordInputError('platform.platform_name / platform_agent_id required (no recordPlatformConfig yet)');
+  return {
+    platform_name: name,
+    platform_agent_id: id,
+    platform_agent_version: p.platform_agent_version,
+    ...(p.model_id !== undefined ? { model_id: p.model_id } : {}),
+    ...(p.model_version !== undefined ? { model_version: p.model_version } : {}),
+  };
+}
+
+function optionalPlain(input: {
+  data_categories?: string[];
+  recipient_domain?: string;
+  payload_complete?: boolean;
+  payload_bytes?: number;
+  excluded?: unknown;
+  reconcile_tag?: string;
+}): Record<string, unknown> {
+  return {
+    reconcile_tag: input.reconcile_tag,
+    data_categories: input.data_categories,
+    recipient_domain: input.recipient_domain,
+    payload_complete: input.payload_complete,
+    payload_bytes: input.payload_bytes,
+    excluded: input.excluded,
+  };
+}
+
+function envelopeOf(row: StoredRecord, late: boolean): EvidencePackage['envelope'] {
+  const record = JSON.parse(row.submission) as Record<string, unknown>;
+  if (late) record.late_submission = true;
+  return { record, signature: JSON.parse(late ? row.sig_late : row.sig_sync) };
+}
+
+function originalFromRow(row: StoredRecord): OriginalBundle {
+  return { spec: SPEC_ID, type: 'original', record: JSON.parse(row.full_record), salt: toB64url(deriveSalt(row.record_secret)) };
+}

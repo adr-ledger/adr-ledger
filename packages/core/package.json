@@ -1,0 +1,61 @@
+{
+  "name": "@adr-ledger/core",
+  "version": "0.1.0-preview",
+  "description": "ADR Ledger spec v0.1 core: canonicalization, record hash, Merkle log, signatures, schemas",
+  "keywords": [
+    "adr-ledger",
+    "ai-agent",
+    "audit-log",
+    "transparency-log",
+    "merkle",
+    "jcs",
+    "ed25519",
+    "evidence"
+  ],
+  "license": "Apache-2.0",
+  "author": "ADR Ledger",
+  "type": "module",
+  "main": "./dist/cjs/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.cts",
+        "default": "./dist/cjs/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json && node ../../scripts/build-cjs.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "spec:gen": "tsx scripts/gen-spec.ts"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.0.0",
+    "@noble/hashes": "^2.0.0"
+  },
+  "devDependencies": {
+    "ajv": "^8.17.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "preview"
+  }
+}
