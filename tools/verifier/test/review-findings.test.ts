@@ -451,7 +451,7 @@ describe('證明書：ADR Ledger 簽章與保管鏈頭錨定', () => {
   let tsa: FakeTsa;
   beforeAll(() => {
     tsa = createFakeTsa();
-  });
+  }, 60_000); // openssl RSA keygen + CA issuance: same budget as the other fake-TSA hooks
   afterAll(() => tsa?.cleanup());
 
   /** 建一份證明書：附 config／intent 證明包；保管鏈頭併入一棵區域總樹（區域根有假 TSA 時戳、regtest OTS）。 */
