@@ -1,6 +1,6 @@
 # 05 時戳與錨定（L2 RFC 3161、L3 OpenTimestamps、公開樹根鏡像）v0.1 附錄
 
-> 錨定元件增補（2026-12-08）；§2.2 租戶後台增補（v0.1.1）。依 03-log.md §7「細節於錨定元件增補為 v0.2 前之附錄，不改本檔既有定義」。本檔不改 01–04 任何既有定義，只補錨定元件產出之格式。
+> 錨定元件增補（2026-12-08）；§2.2 租戶後台增補（v0.1.1）；§4 keys.json 與推送遠端（v0.1.7，2026-12-10 鏡像批）。依 03-log.md §7「細節於錨定元件增補為 v0.2 前之附錄，不改本檔既有定義」。本檔不改 01–04 任何既有定義，只補錨定元件產出之格式。
 > 實作：`packages/anchor-verify`（純函式驗證，瀏覽器可用）、ADR Ledger 錨定服務（不開源）。
 
 ## 1. L2：RFC 3161 時戳
@@ -110,7 +110,7 @@
 
 ```
 index.json                          { format, region, latest_tree_size, latest: <路徑>, keys: "keys.json", updated_at }
-keys.json                           { format, keys: [ { key_id, alg, public_key(base64url), purpose: "region_sth" } ] }
+keys.json                           { format, keys: [ { key_id, alg, public_key(base64url), fingerprint, purpose: "region_sth" | "log", key_protection } ] }
 regions/<region>/latest.json        同最新之 sth 檔
 regions/<region>/sth/<12 位補零 tree_size>.json
     { format, region_sth, consistency: {first, second, proof[]} | null,
@@ -121,7 +121,8 @@ regions/<region>/gaps/<YYYY-MM>.jsonl  區域層缺口事件（L2 區域根時�
 ```
 
 - 檔案以「寫暫存檔→rename」原子寫入。
-- 推送遠端（哪個雲、至少兩個不同控制權位置）留待部署階段。
+- **keys.json（v0.1.7 增補，只新增）**：每列另載 `fingerprint`（原始 32 位元組公鑰之 SHA-256，小寫十六進位，同 core `keyFingerprint`）；除區域總樹金鑰（`purpose: "region_sth"`）外，另列該地區之日誌金鑰（`purpose: "log"`，即收據、租戶 STH、證明書所用之 ADR Ledger 金鑰），使鏡像成為 ADR Ledger 金鑰指紋三個公布處之一（官網 `/keys/`、公開鏡像、證明書）。驗證器：區域 STH 只以 `region_sth` 金鑰驗章（缺 `purpose` 視為 `region_sth`，相容 v0.1.6 以前之鏡像）；`fingerprint` 與公鑰重算不符 → 該檔不採用並列為問題。`key_protection` 同 06-certificate §1（v0.1.5），只供閱讀。
+- 推送遠端（v0.1.7 起實作）：只推已 commit 之內容（同一 commit 推到每個遠端）；git 遠端一律不 force（遠端歷史分岔＝事故，拒推並告警）；靜態檔遠端（HTTP PUT）依序上傳 `keys.json` → 資料檔 → `regions/<region>/latest.json` → `index.json`，讀者依 `index.json` 取檔不會遇到尚未上傳之檔。推送失敗不影響錨定，記於推送器之 `events.jsonl`（`mirror_publish_failed`／`mirror_publish_recovered`，含 `gap_started_at`、`missed`）。至少兩個不同營運者之位置；台灣區之位置公布於官網 `/keys/`（https://adrledger.com/keys/）。
 
 ## 5. 缺口事件（連續性報表讀取）
 

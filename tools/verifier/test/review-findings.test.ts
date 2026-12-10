@@ -358,6 +358,28 @@ describe('#3 跨證明包 STH 比對（ADR Ledger 分叉）', () => {
       expect(r.not_covered).toContain('crosscheck');
     });
 
+    // spec 05 §4 v0.1.2：keys.json 另列日誌金鑰（purpose "log"）與 fingerprint 欄
+    it('keys.json 含日誌金鑰：以 log 用途判定信任、不用來驗區域 STH；所載指紋與公鑰不符 → 鏡像檔問題', async () => {
+      const keys = {
+        format: 'adrl-mirror/1',
+        keys: [
+          { key_id: anchor.keyId, alg: 'Ed25519', public_key: toB64url(anchor.publicKey), fingerprint: anchorFp, purpose: 'region_sth' },
+          { key_id: 'adrl-tw-demo', alg: 'Ed25519', public_key: toB64url(demo.logSigner.publicKey), fingerprint: demo.logKeyFingerprint, purpose: 'log' },
+        ],
+      };
+      const mirror = [{ name: 'keys.json', json: keys }, { name: 'sth/000000000003.json', json: await sthDoc(3, regionRoot()) }];
+      const r = await verifyFiles({ files: files() }, { ...trustBoth(), mirror });
+      expect(r.crosscheck.find((c) => c.id === 'x.mirror[tw]')).toMatchObject({ status: 'pass' });
+      expect(r.trust.keys.filter((k) => k.fingerprint === demo.logKeyFingerprint).map((k) => k.purpose)).toEqual(['log']);
+      // 區域 STH 若以日誌金鑰簽（key_id 相同但用途是 log）→ 不採用
+      const logOnly = { format: 'adrl-mirror/1', keys: [{ ...keys.keys[0]!, purpose: 'log' }] };
+      const r2 = await verifyFiles({ files: files() }, { ...trustBoth(), mirror: [{ name: 'keys.json', json: logOnly }, { name: 's.json', json: await sthDoc(3, regionRoot()) }] });
+      expect(r2.crosscheck.find((c) => c.id === 'x.mirror[tw]')).toMatchObject({ status: 'unverified' });
+      const bad = { format: 'adrl-mirror/1', keys: [{ ...keys.keys[0]!, fingerprint: 'ab'.repeat(32) }] };
+      const r3 = await verifyFiles({ files: files() }, { ...trustBoth(), mirror: [{ name: 'keys.json', json: bad }, { name: 's.json', json: await sthDoc(3, regionRoot()) }] });
+      expect(r3.crosscheck.find((c) => c.id === 'x.mirror.input')!.detail).toContain('所載指紋與公鑰不符');
+    });
+
     it('鏡像簽章被改 → ✗', async () => {
       const doc = await sthDoc(3, regionRoot());
       doc.region_sth.payload.timestamp = '2026-12-08T09:00:00.000Z';

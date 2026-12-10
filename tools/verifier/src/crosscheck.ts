@@ -47,7 +47,8 @@ interface RegionSth {
 
 export interface MirrorSnapshot {
   files: string[];
-  keys: Array<{ key_id: string; pk: Uint8Array; fingerprint: string }>;
+  /** purpose: keys.json v0.1.2 (spec 05 §4) also lists the log key (purpose "log"); only region_sth keys verify region STHs. Missing → region_sth. */
+  keys: Array<{ key_id: string; pk: Uint8Array; fingerprint: string; purpose: 'log' | 'region_sth' }>;
   sths: Array<{ source: string; sth: RegionSth; consistency: { first: number; second: number; proof: string[] } | null }>;
   problems: string[];
 }
@@ -87,7 +88,11 @@ export function parseMirror(files: NamedJson[]): MirrorSnapshot {
         try {
           const pk = fromB64url(k.public_key);
           if (pk.length !== 32) throw new Error();
-          out.keys.push({ key_id: k.key_id, pk, fingerprint: keyFingerprint(pk) });
+          const purpose = k.purpose === 'log' ? 'log' : 'region_sth';
+          const fingerprint = keyFingerprint(pk);
+          // v0.1.2：keys.json 可另載 fingerprint；與公鑰算出的不同＝鏡像遭竄改或產生錯誤
+          if (typeof k.fingerprint === 'string' && k.fingerprint.toLowerCase() !== fingerprint) out.problems.push(`${f.name}：${k.key_id} 所載指紋與公鑰不符`);
+          out.keys.push({ key_id: k.key_id, pk, fingerprint, purpose });
         } catch {
           out.problems.push(`${f.name}：${k.key_id} 公鑰格式錯誤`);
         }
@@ -217,7 +222,7 @@ export function crossChecks(input: CrossInput): { checks: CheckResult[]; trust: 
     const user = userFingerprints(input.trusted);
     const keyState = new Map<string, KeyTrust>();
     for (const k of m.keys) {
-      const j = judgeKey(k.key_id, k.fingerprint, 'region_sth', undefined, user);
+      const j = judgeKey(k.key_id, k.fingerprint, k.purpose, undefined, user);
       keyState.set(k.key_id, j);
       trust.push(j);
     }
@@ -225,7 +230,7 @@ export function crossChecks(input: CrossInput): { checks: CheckResult[]; trust: 
     const sigProblems: Array<{ region: string; text: string }> = [];
     const untrusted = new Set<string>();
     const verifySth = (s: RegionSth, source: string): boolean => {
-      const key = m.keys.find((k) => k.key_id === s.signature.key_id);
+      const key = m.keys.find((k) => k.key_id === s.signature.key_id && k.purpose === 'region_sth');
       const st = keyState.get(s.signature.key_id);
       if (!key || !st) {
         untrusted.add(`${s.signature.key_id}（鏡像 keys.json 無此金鑰）`);
