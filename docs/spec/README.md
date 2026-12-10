@@ -1,8 +1,9 @@
-# ADR Ledger 規格 v0.1.5（v0.1 凍結＋增補）
+# ADR Ledger 規格 v0.1.6（v0.1 凍結＋增補）
 
 - 狀態：**凍結**（2026-12-08）。凍結＝任何改動須升版號（v0.2…），舊版紀錄永遠以其 `schema_version`／`canonicalization` 所指規則驗證。
 - 規範用語：「必須」「不得」「應」「得」分別對應 RFC 2119 MUST／MUST NOT／SHOULD／MAY。
 - 機器可讀正本：`schemas/*.json`（由 `packages/core` 程式產生，`npm run spec:gen`；測試會檢查本目錄與程式一致，不得手改）、`openapi.yaml`、`test-vectors/*.json`。
+- Schema 版本目錄：`schemas/*.json` 為 v0.1～v0.1.5 凍結檔（`$id` `https://adr-ledger.dev/spec/0.1/…`，不再改動）；`schemas/0.1.6/*.json` 為 v0.1.6 起之現行檔（`$id` `https://adrledger.com/spec/0.1.6/…`，官網同一網址可下載）。兩組除 `$id` 外內容相同。
 
 | 檔 | 內容 |
 |---|---|
@@ -45,4 +46,6 @@
 | v0.1.3 | 2026-12-08 | **純增補**（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包格式皆不變） | 06-certificate §2：`subject.records[]` 選填 `settings`（明文設定指紋），台灣版 HTML／PDF「所列紀錄」加「設定指紋」欄；05-console §3：連續性報表新增 `chain.prev_missing_now` 與 `log_sequence`（刪除跡象），紀錄列表每筆附 `writer_kind`（sdk／mcp_interceptor）；驗證器報告新增「三段比對」（部署者所存設定 ↔ 載入設定 ↔ 動作，只呈現異同、不影響結論） |
 | v0.1.4 | 2026-12-09 | 定稿（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包格式皆不變；**收件規則放寬**：v0.1.2 起 422 之「共享代理人缺對方代碼」改為照收） | 02 §3 第 8a 項：缺代碼者照收並標 `party_inferred: "agent_registration"`（推定），標了不符之代碼仍 `422 party_tag_mismatch`；調閱、連續性報表、證明書標示「推定」（02 §3 推定表） |
 | v0.1.5 | 2026-12-09 | **純增補**（`spec` 識別、`schema_version`、紀錄、收據、STH、證明包、保管事件格式與驗證規則皆不變） | 06-certificate §1：`issuance.signer.key_protection`（`level`／`module`／`provider`／`key_version`；ADR Ledger 自述、驗證器照列不影響結論），HTML／PDF 封面與印章區加「金鑰保護等級」；`legal_basis` 文字「改以許可憑證」→「另以許可憑證」並加證明效力來源一句（`content` 其餘不變）；`GET /v1/keys` 每把金鑰、公開鏡像 `keys.json`、官網 `/keys/keys.json` 加同名欄位（新增欄位，既有欄位不變）。實作：ADR Ledger 日誌金鑰與區域總樹金鑰可改由 Cloud KMS（`EC_SIGN_ED25519`、SOFTWARE）簽章，簽章位元組與同一金鑰之軟體簽章相同（Ed25519 決定性） |
+| v0.1.6 | 2026-12-10 | **純增補**（第三階段部署批；`spec` 識別、`schema_version`、紀錄、收據、STH、證明包、時戳符記格式與驗證規則皆不變；只放寬錨定服務正式模式啟動條件） | 05-anchoring §1.3：主 TSA 合約完成前，`tsa.interim_public_primary`（`approved_by`、`approved_at` 必填）允許公開免費 RFC 3161 端點擔任主、備援（鏈至少兩家，FreeTSA 等 `dev_only` 仍禁止）；供應商選用 `min_interval_ms`（間隔內不送請求、不列入 `attempts`） |
 | （預告，未生效） | 2026-12-09 | 記錄事項，**本次不改凍結規格** | `schemas/*.schema.json` 的 `$id` 目前為 `https://adr-ledger.dev/spec/0.1/…`，但 adr-ledger.dev 網域並非 ADR Ledger 所有（營運網域為 adrledger.com）。`$id` 只是識別字串，驗證器與 SDK 不會連線取用，v0.1 系列維持原值以免改動凍結規格與測試向量；**下一個規格版本**（`spec` 識別升版時）改為 `https://adrledger.com/spec/<版本>/…`，並由 `npm run spec:gen` 重產。 |
+| v0.1.6 | 2026-12-10 | **純增補**（`spec` 識別仍為 `adr-ledger/0.1`、`schema_version` 仍為 `"0.1"`；紀錄、收據、STH、證明包、保管事件、證明書格式與驗證規則皆不變；凍結檔不改） | 執行上列預告：另立 `schemas/0.1.6/*.schema.json`，`$id` 改為 `https://adrledger.com/spec/0.1.6/<檔名>`（adrledger.com 為營運網域），官網公開模式於同一網址提供下載（`/spec/0.1.6/`；凍結檔另以 `/spec/0.1/` 存檔供下載）。`schemas/*.schema.json`（`$id` `https://adr-ledger.dev/spec/0.1/…`）維持原樣不改。`$id` 只是識別字串、不進入任何簽章或雜湊；`packages/core` 新增 `SCHEMA_ID_BASE`、`LEGACY_SCHEMA_ID_BASES`、`parseSchemaId`、`isAcceptedSchemaId`、`currentPhaseSchema`、`currentEnvelopeSchema`，SDK、驗證器、服務共用之 core 對新舊兩種 `$id` 皆辨識（`phaseSchema`／`envelopeSchema` 既有匯出不變，仍為凍結版 `$id`）；驗證器收到 schema 檔時辨識為規格檔並略過，不影響結論。v0.1.6 之前出具之證明包與證明書照舊驗證。 |

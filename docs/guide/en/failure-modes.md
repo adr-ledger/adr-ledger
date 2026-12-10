@@ -18,6 +18,8 @@ lede: If the recording service cannot be reached, should the AI act anyway? The 
 
 Only **intents** follow the fail policy. Results, heartbeats, configuration and incident notices always fail open - the action has already happened, so blocking the record achieves nothing.
 
+> [!note] **Fail-closed is not a review.** ADR Ledger only records and proves; it does not decide whether an AI may do something. It makes no approve-or-reject decisions on AI actions and provides no policies for AI behavior. The SDK holds payments and deletions only when ADR Ledger cannot write the record, so that no action happens without a record; it does not judge whether the action itself should happen. That is still up to your own system and settings.
+
 ## Overrides {#override}
 
 ```ts

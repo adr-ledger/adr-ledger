@@ -6,6 +6,8 @@ import {
   PHASES,
   phaseSchema,
   envelopeSchema,
+  currentPhaseSchema,
+  currentEnvelopeSchema,
   canonicalizeToString,
   computeRecordHash,
   fromHex,
@@ -265,6 +267,10 @@ export async function buildArtifacts(): Promise<Record<string, string>> {
   // 422 optional_field_disabled (spec 02 §3 item 5).
   for (const p of PHASES) files[`schemas/record.${p}.schema.json`] = json(withReconcileTag(p, phaseSchema(p)));
   files['schemas/envelope.schema.json'] = json(envelopeSchema);
+  // v0.1.6：上列凍結檔（$id adr-ledger.dev）不改；另立 schemas/0.1.6/，$id 改 https://adrledger.com/spec/0.1.6/…（內容其餘相同），
+  // 官網 /spec/0.1.6/ 提供下載。
+  for (const p of PHASES) files[`schemas/0.1.6/record.${p}.schema.json`] = json(withReconcileTag(p, currentPhaseSchema(p)));
+  files['schemas/0.1.6/envelope.schema.json'] = json(currentEnvelopeSchema);
   files['test-vectors/canonicalization.json'] = json(canonicalizationVectors());
   files['test-vectors/record-hash.json'] = json(recordHashVectors());
   files['test-vectors/record-secret.json'] = json(recordSecretVectors());

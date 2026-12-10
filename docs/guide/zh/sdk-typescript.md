@@ -89,6 +89,8 @@ try {
 
 `run` 拋例外時會先記一筆 `result_status: "failure"` 再重拋；fail-closed 時 `run` 根本不會被呼叫。
 
+> [!note] fail-closed 只在 ADR Ledger 無法寫入紀錄時發生，目的是避免出現沒有存證的動作，不是審查動作內容：ADR Ledger 只記錄與證明，不決定 AI 能不能做某件事，不做放行／拒絕判斷，也不提供 AI 行為政策。詳見 [fail-closed 與 fail-open](failure-modes.md#defaults)。
+
 ## 輸入欄位 {#inputs}
 
 輸入欄位名一律用規格欄位名（snake_case），TypeScript 與 Python 相同。「去向」欄說明這個值送給 ADR Ledger（明文）或只進指紋（雜湊）。

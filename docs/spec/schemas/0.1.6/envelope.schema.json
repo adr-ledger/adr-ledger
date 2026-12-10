@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adrledger.com/spec/0.1.6/envelope.schema.json",
+  "title": "ADR Ledger submission envelope, spec v0.1 (record validated per phase)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record",
+    "signature"
+  ],
+  "properties": {
+    "record": {
+      "type": "object"
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "alg",
+        "value"
+      ],
+      "properties": {
+        "key_id": {
+          "type": "string",
+          "pattern": "^ak_[a-z2-7]{16}$"
+        },
+        "alg": {
+          "const": "Ed25519"
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
+    }
+  }
+}

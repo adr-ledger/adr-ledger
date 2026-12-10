@@ -41,6 +41,7 @@ import {
   type LogEntry,
   type Receipt,
   type Sth,
+  parseSchemaId,
 } from './core.js';
 import {
   anchorTimeOrderProblem,
@@ -869,6 +870,10 @@ function resolveExternal(opts: VerifyOptions): { ext: ExternalVerifiers; network
   return { ext, network };
 }
 
+/** 規格 schema 檔（v0.1.6 起 $id 為 adrledger.com，v0.1～v0.1.5 為 adr-ledger.dev，兩者皆辨識）：是格式定義，不是證據，略過且不影響結論。 */
+export const SCHEMA_FILE_NOTE = (legacy: boolean) =>
+  `ADR Ledger 規格的 JSON Schema 檔（${legacy ? 'v0.1～v0.1.5 版識別' : 'v0.1.6 起版識別'}）：只是格式定義，不是證據，驗證不需要提供`;
+
 export async function verifyFiles(input: VerifyFilesInput, opts: VerifyOptions = {}): Promise<CaseReport> {
   const originals: ParsedOriginal[] = [];
   const bundles: NamedJson[] = [];
@@ -886,6 +891,7 @@ export async function verifyFiles(input: VerifyFilesInput, opts: VerifyOptions =
     } else if (k === 'certificate') certificates.push(f);
     else if (k === 'mirror') mirror.push(f);
     else if (k === 'escrow') ignored.push({ name: f.name, reason: '託管信封：須以收件人私鑰解密後才是原文包（CLI --escrow／--escrow-key；網頁「解密託管」）' });
+    else if (isObj(f.json) && parseSchemaId(f.json.$id)) ignored.push({ name: f.name, reason: SCHEMA_FILE_NOTE(parseSchemaId(f.json.$id)!.legacy) });
     else if (f.duplicateKeys?.length) ignored.push({ name: f.name, reason: `無法辨識；且${DUPLICATE_KEY_PROBLEM(f.duplicateKeys)}` });
     else ignored.push({ name: f.name, reason: '無法辨識（不是證明包、原文包、完整紀錄、證明書或公開鏡像檔）' });
   }

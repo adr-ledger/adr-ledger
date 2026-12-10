@@ -89,6 +89,8 @@ try {
 
 If `run` throws, a result with `result_status: "failure"` is recorded first and the error is re-thrown. When the intent fails closed, `run` is never called.
 
+> [!note] Fail-closed happens only when ADR Ledger cannot write the record. Its purpose is to prevent actions that leave no record, not to review what the action is: ADR Ledger only records and proves, does not decide whether an AI may do something, makes no approve-or-reject decisions and provides no AI behavior policy. See [fail-closed and fail-open](failure-modes.md#defaults).
+
 ## Input fields {#inputs}
 
 Input field names are always the spec field names (snake_case), identical in TypeScript and Python. "Goes to" says whether the value is sent to ADR Ledger (plaintext) or only enters the fingerprint (hashed).

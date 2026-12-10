@@ -37,6 +37,7 @@
 - 錯誤碼：`timeout`、`network`、`http_status`、`rejected`、`bad_response`、`verify_failed`、`clock_skew`。
 - 全部失敗 → 該 STH 記一次 `tsa_all_failed` 缺口事件（L2）；只要它仍是該日誌最新 STH，之後每個週期重試（不再重複記事件），以免不活躍日誌一直沒有時戳；被更大 STH 取代者不補蓋（大樹涵蓋之）。之後第一次成功記 `tsa_recovered`（`gap_started_at`；`missed`＝始終未取得時戳之 STH 數）。收件服務不受影響（錨定服務是獨立程序）。
 - production 模式啟動條件（plan 待決 #7 裁決）：該地區主 TSA 必須有 `contract_ref` 且非公開免費端點；`dev_only`（FreeTSA）不得出現在鏈中；公開免費端點只能在第 3 位以後；每家須有信任錨；不得用記憶體儲存或 regtest。任一不符即拒絕啟動。
+- 增補（v0.1.6，2026-12-10 部署批；不影響符記格式與驗證）：主 TSA 合約完成前，設定 `tsa.interim_public_primary`（`approved_by`、`approved_at` 皆須填）時，公開免費端點可為主與備援（鏈至少兩家；`dev_only` 仍禁止；非公開者仍須 `contract_ref`）。供應商可設 `min_interval_ms`：間隔內不送請求、該家不列入 `attempts`。
 
 ### 1.4 證明包 `timestamps[]`（04 §2，格式不變）
 

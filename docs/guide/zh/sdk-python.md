@@ -59,6 +59,8 @@ resp = requests.post(url, json=payload, headers=client.attest_headers(intent))
 client.record_result(intent, result_status="success", result=resp.json())
 ```
 
+> [!note] `FailClosedError` 只在 ADR Ledger 無法寫入紀錄時發生，目的是避免出現沒有存證的動作，不是審查動作內容：ADR Ledger 只記錄與證明，不決定 AI 能不能做某件事，不做放行／拒絕判斷，也不提供 AI 行為政策。詳見 [fail-closed 與 fail-open](failure-modes.md#defaults)。
+
 `record_intent` 的第一個位置參數是 `action_class`，其餘都是關鍵字參數，名稱同 [TypeScript 輸入欄位](sdk-typescript.md#inputs)。
 
 ### recorded_action

@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://adrledger.com/spec/0.1.6/record.intent.schema.json",
+  "title": "ADR Ledger submission record (phase=intent), spec v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "canonicalization",
+    "tenant_id",
+    "agent_id",
+    "phase",
+    "home_region",
+    "client_time",
+    "prev_hash",
+    "record_hash",
+    "sdk_version",
+    "action_class",
+    "risk_tier",
+    "human_in_loop",
+    "approval_kind",
+    "tool_manifest_hash"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "0.1"
+    },
+    "canonicalization": {
+      "const": "jcs-1/nfc"
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^tn_[a-z2-7]{16}$"
+    },
+    "agent_id": {
+      "type": "string",
+      "pattern": "^ag_[a-z2-7]{16}$"
+    },
+    "phase": {
+      "const": "intent"
+    },
+    "home_region": {
+      "enum": [
+        "tw",
+        "us",
+        "eu"
+      ]
+    },
+    "client_time": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}[Tt]\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?([Zz]|[+-]\\d{2}:\\d{2})$"
+    },
+    "prev_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "record_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sdk_version": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9-]+/\\d+\\.\\d+\\.\\d+([-+][0-9A-Za-z.-]+)?$"
+    },
+    "vendor_id": {
+      "type": "string",
+      "pattern": "^vd_[a-z2-7]{16}$"
+    },
+    "deployer_id": {
+      "type": "string",
+      "pattern": "^dp_[a-z2-7]{16}$"
+    },
+    "late_submission": {
+      "type": "boolean"
+    },
+    "payload_complete": {
+      "type": "boolean"
+    },
+    "payload_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "excluded": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "reason"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.\\[\\]]{1,128}$"
+          },
+          "reason": {
+            "enum": [
+              "size_limit",
+              "binary_content",
+              "secret",
+              "personal_data_policy",
+              "capture_policy"
+            ]
+          }
+        }
+      }
+    },
+    "action_class": {
+      "enum": [
+        "payment",
+        "order",
+        "send_message",
+        "delete",
+        "modify_record",
+        "external_api",
+        "file_write",
+        "read_personal_data",
+        "other"
+      ]
+    },
+    "risk_tier": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "human_in_loop": {
+      "enum": [
+        "none",
+        "pre_approved_scope",
+        "approved_this_action",
+        "human_present"
+      ]
+    },
+    "approval_kind": {
+      "enum": [
+        "none",
+        "ui_confirmation",
+        "authz_grant",
+        "pre_approved_batch"
+      ]
+    },
+    "tool_manifest_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "error_correction_offered": {
+      "enum": [
+        "none",
+        "confirm_step",
+        "cancel_window",
+        "review_hold"
+      ]
+    },
+    "capture_policy_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "data_categories": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 11,
+      "items": {
+        "enum": [
+          "name",
+          "phone",
+          "email",
+          "address",
+          "national_id",
+          "birthdate",
+          "payment_card",
+          "bank_account",
+          "health",
+          "other_personal",
+          "none"
+        ]
+      }
+    },
+    "recipient_domain": {
+      "type": "string",
+      "maxLength": 253,
+      "anyOf": [
+        {
+          "pattern": "^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+        },
+        {
+          "pattern": "^cp_[a-z2-7]{16}$"
+        }
+      ]
+    },
+    "config_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "reconcile_tag": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "v0.1.1: optional, tenant-gated (allow_reconcile_tag, default off → 422 optional_field_disabled). spec 01 §2.1 / §5."
+    }
+  }
+}

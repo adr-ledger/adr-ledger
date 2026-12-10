@@ -198,3 +198,54 @@ export interface SubmissionRecord {
   sdk_version: string;
   [k: string]: unknown;
 }
+
+// ───────────── 規格 v0.1.6：schema $id 改用營運網域（docs/spec/README.md 變更紀錄） ─────────────
+// v0.1～v0.1.5 的 $id 為 https://adr-ledger.dev/spec/0.1/…（該網域非 ADR Ledger 所有）。凍結版不改：phaseSchema()／envelopeSchema
+// 與 docs/spec/schemas/*.json 維持原值；v0.1.6 起另立 docs/spec/schemas/0.1.6/*.json，$id 為 https://adrledger.com/spec/0.1.6/…，
+// 官網同一網址提供下載。兩組 schema 除 $id 外內容相同；$id 只是識別字串，不進入任何簽章、雜湊或證明包，
+// 舊紀錄、收據、證明包、證明書照舊驗證。下列函式供 SDK、驗證器、服務辨識兩種 $id。
+
+/** 現行（v0.1.6 起）schema $id 前綴。 */
+export const SCHEMA_ID_BASE = 'https://adrledger.com/spec/0.1.6/' as const;
+/** 凍結版（v0.1～v0.1.5）schema $id 前綴；仍接受。 */
+export const LEGACY_SCHEMA_ID_BASES = ['https://adr-ledger.dev/spec/0.1/'] as const;
+/** 規格發布的 schema 檔名（envelope＋五種 phase）。 */
+export const SCHEMA_FILES: readonly string[] = [...PHASES.map((p) => `record.${p}.schema.json`), 'envelope.schema.json'];
+
+/** 以指定前綴（預設現行）組成 schema $id。 */
+export function schemaId(file: string, base: string = SCHEMA_ID_BASE): string {
+  if (!SCHEMA_FILES.includes(file)) throw new Error(`unknown schema file ${file}`);
+  return base + file;
+}
+
+export interface ParsedSchemaId {
+  file: string;
+  base: string;
+  /** true＝凍結版 $id（adr-ledger.dev） */
+  legacy: boolean;
+}
+
+/** 辨識 ADR Ledger schema $id（現行或凍結版皆可）；不是則回傳 null。 */
+export function parseSchemaId(id: unknown): ParsedSchemaId | null {
+  if (typeof id !== 'string') return null;
+  for (const base of [SCHEMA_ID_BASE, ...LEGACY_SCHEMA_ID_BASES]) {
+    if (!id.startsWith(base)) continue;
+    const file = id.slice(base.length);
+    if (SCHEMA_FILES.includes(file)) return { file, base, legacy: base !== SCHEMA_ID_BASE };
+  }
+  return null;
+}
+
+export const isAcceptedSchemaId = (id: unknown): boolean => parseSchemaId(id) !== null;
+
+/** 回傳 schema 的複本，$id 換成指定前綴（預設現行）；其餘內容不變。 */
+export function withSchemaIdBase<T extends Record<string, unknown>>(schema: T, base: string = SCHEMA_ID_BASE): T {
+  const p = parseSchemaId(schema.$id);
+  if (!p) throw new Error(`not an ADR Ledger schema: ${String(schema.$id)}`);
+  return { ...schema, $id: base + p.file };
+}
+
+/** v0.1.6 現行 $id 版本的 phase schema（內容同 phaseSchema）。 */
+export const currentPhaseSchema = (phase: Phase): Record<string, unknown> => withSchemaIdBase(phaseSchema(phase));
+/** v0.1.6 現行 $id 版本的信封 schema（內容同 envelopeSchema）。 */
+export const currentEnvelopeSchema: Record<string, unknown> = withSchemaIdBase(envelopeSchema as Record<string, unknown>);

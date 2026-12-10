@@ -6,6 +6,16 @@ All notable changes to this repository are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Specification v0.1.6: the JSON Schemas are also published under `docs/spec/schemas/0.1.6/` with
+  `$id` `https://adrledger.com/spec/0.1.6/<file>` (the operating domain; each `$id` is the download URL on the website).
+  The frozen v0.1–v0.1.5 files in `docs/spec/schemas/` keep their original `$id` (`https://adr-ledger.dev/spec/0.1/…`).
+  Only `$id` differs; `$id` is not part of any signature or hash, so earlier proof bundles and certificates verify as before.
+- `@adr-ledger/core`: `SCHEMA_ID_BASE`, `LEGACY_SCHEMA_ID_BASES`, `parseSchemaId`, `isAcceptedSchemaId`,
+  `currentPhaseSchema`, `currentEnvelopeSchema` (recognise both `$id` forms; existing exports unchanged).
+- Verifier: a JSON Schema file passed by mistake (either `$id` form) is listed as a specification file and skipped;
+  the result is unchanged.
+
 ### Changed
 - Copyright holder and trademark holder are now Chen Law Cultural Enterprise Co., Ltd. (the operator of ADR Ledger), in `NOTICE`,
   `TRADEMARK.md`, `README.md` and the MIT `LICENSE` files of `tools/verifier` and `examples`.
