@@ -33,7 +33,7 @@ export interface KnownAKey {
 export const DEMO_KEY_LABEL = 'demo 金鑰，不具證據力';
 
 /** 內建清單版本（清單變動即升） */
-export const KNOWN_A_KEYS_VERSION = '2026-12-09.1';
+export const KNOWN_A_KEYS_VERSION = '2026-12-10.1';
 
 export const KNOWN_A_KEYS: readonly KnownAKey[] = Object.freeze([
   {
@@ -45,7 +45,25 @@ export const KNOWN_A_KEYS: readonly KnownAKey[] = Object.freeze([
     note: '示範情境（tools/verifier/examples/demo）之 ADR Ledger 日誌金鑰；私鑰由公開字串衍生，任何人都能簽。不具證據力。',
     key_protection: { level: 'FILE', module: null, provider: 'file', key_version: 'file' },
   },
-  // 正式金鑰尚無（12-20 demo 前不簽發正式證據）。
+  // 台灣正式金鑰（2026-12-10 於 Cloud KMS asia-east1 產生；儀式測試簽章與公鑰由營運端保存）
+  {
+    region: 'tw',
+    key_id: 'adrl-tw-2026a',
+    fingerprint: '63b7df8cd3141fabb1625539ebe2f846e489292e0fa8244435628f45beb65a63',
+    purpose: 'log',
+    demo: false,
+    note: '台灣區日誌金鑰（收據、樹頭、證明書）；2026-12-10 生效。',
+    key_protection: { level: 'SOFTWARE', module: 'FIPS 140-2 Level 1', provider: 'Google Cloud KMS', key_version: 'projects/adrl-prod-tw/locations/asia-east1/keyRings/adrl-tw/cryptoKeys/adrl-tw-log/cryptoKeyVersions/1' },
+  },
+  {
+    region: 'tw',
+    key_id: 'adrl-tw-anchor',
+    fingerprint: '92f05acdde033fc027129359e15a827f84be01504b6c9ff9ab539663c46e188b',
+    purpose: 'region_sth',
+    demo: false,
+    note: '台灣區區域總樹金鑰（公開鏡像）；2026-12-10 生效。',
+    key_protection: { level: 'SOFTWARE', module: 'FIPS 140-2 Level 1', provider: 'Google Cloud KMS', key_version: 'projects/adrl-prod-tw/locations/asia-east1/keyRings/adrl-tw/cryptoKeys/adrl-tw-anchor/cryptoKeyVersions/1' },
+  },
 ]);
 
 export function knownKey(fingerprint: string, purpose: KnownAKey['purpose']): KnownAKey | undefined {
