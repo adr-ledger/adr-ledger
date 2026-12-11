@@ -54,9 +54,27 @@ To pair interceptor and SDK records, put the same trace id (e.g. the model's `to
   mode (`recordPlatformConfig`; runtime version on each intent). The interceptor keeps recording tool calls on its own
   write path; the verifier compares both (`compare.platform`) and flags a runtime version with no matching recorded
   configuration.
-- **Escrow.** Escrow is configured on the `LedgerClient` you pass in. Envelopes are sealed as `adr-escrow/2`
-  (length-padded to 4096-byte blocks). If the recipient key is revoked, uploads are refused with
-  `422 escrow_key_revoked`; the client pauses escrow and re-seals once a new recipient key is pinned.
+- **Escrow (background upload, `adr-escrow/2`).** Escrow is configured on the `LedgerClient` you pass in. Envelopes
+  are sealed as `adr-escrow/2` (length-padded to 4096-byte blocks). If the recipient key is revoked, uploads are
+  refused with `422 escrow_key_revoked`; the client pauses escrow and re-seals once a new recipient key is pinned.
+- **Encrypted original sent with each record (`adr-escrow/3`).** *Not yet enabled on the ADR Ledger production
+  service (off by default); described here for review.* Only relevant when the ADR Ledger service has this
+  feature enabled for your tenant (otherwise nothing changes). Configure `custody` on the interceptor's own
+  `LedgerClient` exactly as for the SDK (`{ ownerPublicKey, operatorPublicKey, custodianPublicKey,
+  custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? }`; for `adrl-mcp-proxy`:
+  `ledger.custody` in `proxy.json`). Every interceptor record (config, intent, result) is then sealed on the client and
+  sent in the same request as its fingerprint; the receipt must commit the same `escrow_sha256`. A malformed key or a
+  key-id mismatch refuses to start. Use a separate `ownerPublicKey` per write path if you want to keep the two paths'
+  read-back keys apart.
+  - Raw user input: pass it in `_meta["dev.adr-ledger/input_summary"]` (or `CallInfo.input_summary`). Same rule as the
+    SDK: always hashed into `input_summary_hash`; the raw text is kept in the full record (`ext.input_summary`, inside
+    the encrypted original) only while `includeRawInput` (default `true`) is on. ADR Ledger never receives it in clear.
+  - If the service requires the encrypted original and the interceptor has no `custody`, records are refused with
+    `422 escrow_required`: a `record_error` event is emitted at start-up (the config record) and for every refused
+    record; `payment` / `delete` (and unclassified) tools are blocked (`-32050`, `data.ledger_error`); other tools run
+    but their records are reported as **not recorded** (`record_error`, status `rejected`), never as recorded. The same
+    applies to other refusals of the envelope (`escrow_hash_mismatch`, `escrow_mismatch`, `escrow_layer_key_unknown`).
+  - When ADR Ledger is unavailable the usual rules apply; queued records are later sent with the same ciphertext.
 - **Shared agents.** After a counterparty accepts an invitation, an agent registered to serve it may omit
   `deployer_id` / `vendor_id`: ADR Ledger accepts the record and marks the party as inferred from the agent
   registration (`party_inferred: "agent_registration"`); a code that does not match is still rejected (422).

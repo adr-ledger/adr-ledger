@@ -200,7 +200,9 @@ export interface LedgerEvent {
     // ADR Ledger answered 422 escrow_key_revoked — the pinned recipient key was revoked (pin a new key; see sdks/README.md §10)
     | 'escrow_key_revoked'
     // 平台模式：執行時平台回報之代理人版本與最近一次經 SDK 記錄之設定不同（可能在平台主控台手動修改）
-    | 'platform_version_unrecorded';
+    | 'platform_version_unrecorded'
+    // v0.1.9 (E1): destroyOriginals() — A destroyed its wraps and the local originals were overwritten
+    | 'originals_destroyed';
   record_hash?: string;
   detail?: string;
   /** Set on events that need operator attention ('high' for escrow_conflict_mismatch). */
@@ -246,6 +248,17 @@ export interface LedgerClientOptions {
   breakerMaxMs?: number;
   /** Keep the raw result under ext.result_payload in result records (default true). */
   includeRawResult?: boolean;
+  /**
+   * v0.1.9 (E1): keep the raw user input (intent `input_summary`) under ext.input_summary of the full record (default true).
+   * It is hashed like every hashed field and — with `custody` — goes into the encrypted original; it never reaches ADR Ledger in clear.
+   */
+  includeRawInput?: boolean;
+  /**
+   * v0.1.9 (E1 原文強制加密託管, spec 06-escrow §7): seal every record as adr-escrow/3 and send it in the SAME request as the
+   * fingerprint (ADR Ledger stores both in one transaction; the receipt carries escrow_sha256). Required by tenants whose escrow
+   * mode is `required` (else 422 escrow_required).
+   */
+  custody?: CustodyOptions;
   /** 平台模式：config 紀錄保留平台請求／回應原文於 ext.platform_request／platform_response（預設 true；只在本地原文庫）。 */
   includeRawPlatformPayload?: boolean;
   onEvent?: (e: LedgerEvent) => void;
@@ -269,6 +282,8 @@ export interface TestHooks {
   beforeCommit?: () => void;
   afterStore?: (recordHash: string) => void | Promise<void>;
   afterSend?: (recordHash: string) => void | Promise<void>;
+  /** v0.1.9: deterministic custody sealing (cross-language vectors only). */
+  custodyRng?: () => import('@adr-ledger/core').EscrowCustodyTestRng;
 }
 
 export interface OriginalBundle {
@@ -281,6 +296,8 @@ export interface OriginalBundle {
 
 export interface EvidencePackage {
   original: OriginalBundle;
+  /** v0.1.9 (E1): the adr-escrow/3 envelope sent with the record (when custody is configured). */
+  escrow?: Record<string, unknown>;
   /** The exact envelope ADR Ledger accepted (or the one that will be sent). */
   envelope: { record: Record<string, unknown>; signature: { key_id: string; alg: 'Ed25519'; value: string } };
   receipt: Receipt | null;
@@ -292,6 +309,23 @@ export interface FlushReport {
   rejected: number;
   remaining: number;
   stopped_reason: null | 'unavailable' | 'receipt_invalid';
+}
+
+/** v0.1.9 (E1): the keys of the adr-escrow/3 wraps — all X25519 public keys, base64url, pinned locally (never taken from ADR Ledger). */
+export interface CustodyOptions {
+  /** The agent operator's OWN key: it can always read its records back (GET /v1/escrow/sealed/{record_hash}). */
+  ownerPublicKey: string;
+  /** ADR Ledger's operator-layer key (compare with GET /v1/public/escrow-layer-keys; fingerprint published by ADR Ledger). */
+  operatorPublicKey: string;
+  /** Custodian-layer key (obtained outside ADR Ledger; compare its fingerprint with the custodian's publication). */
+  custodianPublicKey: string;
+  /** Optional backup custodian (reserved; double layer with the same operator key). */
+  custodianBackupPublicKey?: string;
+  /** Optional three-party deployer key. */
+  deployerPublicKey?: string;
+  /** Optional cross-checks: expected key ids (SHA-256 fingerprints) given out of band; a mismatch refuses to start. */
+  operatorKeyId?: string;
+  custodianKeyId?: string;
 }
 
 /** 原文加密託管: original escrow options. */

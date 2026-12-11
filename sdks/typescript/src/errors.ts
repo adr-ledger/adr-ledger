@@ -69,3 +69,14 @@ export class ActionNotConfirmedError extends LedgerError {
     super(message);
   }
 }
+
+/** v0.1.9 (E1): ADR Ledger refused a custody request (e.g. 409 legal_hold: a dispute preservation notice covers the records). */
+export class CustodyRequestError extends LedgerError {
+  constructor(
+    message: string,
+    readonly error: string,
+    readonly details: unknown,
+  ) {
+    super(message);
+  }
+}

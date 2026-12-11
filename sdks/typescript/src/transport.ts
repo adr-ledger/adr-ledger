@@ -70,6 +70,10 @@ export class Transport {
   postEscrow(envelope: unknown): Promise<HttpOutcome> {
     return this.request('POST', '/v1/escrow', envelope);
   }
+  /** v0.1.9 (E1): generic POST (custody deletions). */
+  post(path: string, body: unknown): Promise<HttpOutcome> {
+    return this.request('POST', path, body);
+  }
   get(path: string): Promise<HttpOutcome> {
     return this.request('GET', path);
   }

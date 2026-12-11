@@ -303,3 +303,26 @@ out = require_confirmation(
 ### 11.2 上游請求編號
 
 IntentInput／ResultInput 新增雜湊欄位 `provider_request_id`、`provider_response_id`（非空字串、≤ 512 字元；型別錯誤 → `RecordInputError`）。`providerRequestIds(response)`／`provider_request_ids(response)` 依序取 `_request_id`（`@anthropic-ai/sdk`、`openai` 兩家 SDK 掛在回應上的 request-id／x-request-id 標頭）→ `$metadata.requestId`（AWS SDK v3）→ `ResponseMetadata.RequestId`（boto3）→ `request_id`／`requestId`；`provider_response_id` 取回應本文之字串 `id`。`recordedAction(client, intent, run, { providerResponse })`／`recorded_action(..., provider_response=msg)` 與 `requireConfirmation` 之同名選項自動記入 intent（intent 已自行給值者不覆蓋）。ADR Ledger 不收明文、不向上游查證；驗證器於原文通過時列出（報告 `upstream_ids`）。範例：`examples/anthropic-tool-use`、`examples/python-anthropic`、`typescript/examples/tool-loop.ts`。OpenAI Agents SDK 之工具 `execute` 拿不到原始回應物件，需自行於模型呼叫處取 `_request_id` 後以 `provider_request_id` 帶入。
+
+## 12. 原文強制加密託管（v0.1.9，2026-12-11；只新增，不改上列凍結介面）
+
+> **狀態：尚未在 ADR Ledger 正式服務啟用（服務端預設關閉）。** 本節公開供檢視；正式啟用時另行公告。
+
+規格：`docs/spec/06-escrow.md` §7。與 §10（原文加密託管背景上傳 `/1`、`/2`）並存、互不影響。
+
+| TS | Python | 說明 |
+|---|---|---|
+| `custody: { ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? }` | `custody={"owner_public_key", "operator_public_key", "custodian_public_key", …}` | 皆為 base64url X25519 公鑰，在本地釘選（不向 ADR Ledger 取）；`operatorKeyId`／`custodianKeyId` 與公鑰不符、金鑰格式錯誤 → `open()` 拒絕啟動（`RecordInputError`）。ADR Ledger 層（operator）與保管方層公鑰可與 `GET /v1/public/escrow-layer-keys` 比對 |
+| `includeRawInput?`（預設 **true**） | `include_raw_input=True` | intent 之 `input_summary` 原文另存於完整紀錄 `ext.input_summary`（雜湊欄位；隨原文託管；ADR Ledger 收不到明文）。false＝只留 `input_summary_hash` |
+| `custodyEnvelope(recordHash)` | `custody_envelope(record_hash)` | 該筆送出之 `/3` 信封 |
+| `destroyOriginals(hashes, basis)` | `destroy_originals(hashes, basis)` | 合法刪除：先請 ADR Ledger 刪包裝（爭議保全中 → `CustodyRequestError`，`error = "legal_hold"`，本地不動），成功後覆寫本地原文與 m；`exportOriginal` 之後拋出「已依刪除登記銷毀」，指紋與收據保留 |
+
+行為：每筆紀錄在寫入本地原文庫的**同一 SQLite 交易**內封裝 `/3`（新增表 `custody_envelopes`，兩語言同格式；原文庫格式字串不變），隨送件**同一請求**送出（`escrow`＋`escrow_sha256`），重試永遠送同一份位元組。收據必須含相同 `escrow_sha256`，且葉雜湊以含此欄之日誌項目重算，否則 `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 要求託管而本端未設 `custody` → 422 `escrow_required`（付款等 fail-closed 動作 `LedgerRejectedError`、不執行）。ADR Ledger 不可用時 fail-closed／fail-open 規則不變；佇列中紀錄連同密文稍後補送。
+
+跨語言：`sdks/testdata/escrow-custody.json`（core 與 Python 逐位元重建信封、ADR Ledger 層解開後之內層、申請人重封）；`sdks/testdata/cross-lang.json` 之 `custody` 區（固定金鑰與封裝隨機數，兩語言之完整紀錄與信封逐位元相同；既有列以 `includeRawInput:false` 產生、逐位元不變）。
+
+### 12.1 E2 增補（2026-12-11；只新增）
+
+- TS `lastError(recordHash)`：唯讀，回傳該筆最近一次送件錯誤（例 `"422 escrow_required"`、`"422 escrow_hash_mismatch"`；已送達者為 null）。供包裝層（MCP 攔截器）說明拒收原因；不改任何既有行為。
+- MCP 攔截器（`packages/mcp-interceptor`，第二寫入路徑）沿用同一 `LedgerClient`：`custody`、`includeRawInput` 欄位名稱、檢查與 `/3` 格式完全相同（`adrl-mcp-proxy` 設定檔 `ledger.custody`／`ledger.includeRawInput`）。攔截器沒有使用者輸入可取，呼叫端可在 MCP `_meta["dev.adr-ledger/input_summary"]` 帶原文，攔截器以 intent `input_summary` 交給 SDK，規則同上表。
+

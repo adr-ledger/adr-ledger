@@ -73,5 +73,9 @@ class Transport:
         """原文加密託管: upload one escrow envelope (ciphertext)."""
         return self._request("POST", "/v1/escrow", envelope)
 
+    def post(self, path: str, body: Any) -> HttpOutcome:
+        """v0.1.9 (E1): generic POST (custody deletions)."""
+        return self._request("POST", path, body)
+
     def get(self, path: str) -> HttpOutcome:
         return self._request("GET", path)

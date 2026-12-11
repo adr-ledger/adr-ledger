@@ -92,3 +92,8 @@ leaf_input = JCS(NFC({
 
 - 區域總樹之葉 `leaf_input = JCS({"spec":"adr-ledger/0.1","type":"log_head","log_id":…,"tree_size":…,"root_hash":…,"sth_timestamp":…})`，雜湊規則同 §2。
 - 總樹根以 RFC 3161 時戳及 OpenTimestamps 錨定；細節於錨定元件增補為 v0.2 前之附錄，不改本檔既有定義。
+
+## 8. v0.1.9 增補：`escrow_sha256`（E1 原文強制加密託管）
+
+- 送件同時帶託管密文且被收下者（02 §3 第 8b 項），日誌項目另帶 `escrow_sha256`（`{spec, log_id, seq, received_at, record, submission_sig, escrow_sha256}`；葉雜湊規則不變，仍為 `SHA-256(0x00 ‖ JCS(日誌項目))`），收據 payload 另帶同值 `escrow_sha256`。
+- 未帶託管者兩處皆**不出現**此欄：v0.1.8 以前之日誌項目、收據逐位元不變、照舊驗證。既有驗證器以整個日誌項目重算葉雜湊、以整個 payload 驗收據簽章，無須修改即可驗含此欄者（（服務端實作，未開源） 以 `tools/verifier` 驗證）。

@@ -249,3 +249,25 @@ export function withSchemaIdBase<T extends Record<string, unknown>>(schema: T, b
 export const currentPhaseSchema = (phase: Phase): Record<string, unknown> => withSchemaIdBase(phaseSchema(phase));
 /** v0.1.6 現行 $id 版本的信封 schema（內容同 envelopeSchema）。 */
 export const currentEnvelopeSchema: Record<string, unknown> = withSchemaIdBase(envelopeSchema as Record<string, unknown>);
+
+/**
+ * v0.1.9（E1 原文強制加密託管，spec 02 §3 第 8b 項、06-escrow §7）：送件信封另可帶 `escrow`（adr-escrow/3 信封）與
+ * `escrow_sha256`（＝SHA-256(JCS(escrow))），兩者同進同出。紀錄 schema 不變（仍為 schemas/0.1.6/），只另立本信封 schema
+ * （docs/spec/schemas/0.1.9/envelope.schema.json）。既有 envelopeSchema／currentEnvelopeSchema 不變。
+ */
+export const CUSTODY_ENVELOPE_SCHEMA_ID = 'https://adrledger.com/spec/0.1.9/envelope.schema.json' as const;
+export const custodyEnvelopeSchema: Record<string, unknown> = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  $id: CUSTODY_ENVELOPE_SCHEMA_ID,
+  title: 'ADR Ledger submission envelope, spec v0.1.9 (record validated per phase; optional escrow pair)',
+  type: 'object',
+  additionalProperties: false,
+  required: ['record', 'signature'],
+  properties: {
+    record: { type: 'object' },
+    signature: signatureSchema,
+    escrow: { type: 'object', description: 'adr-escrow/3 envelope (spec 06-escrow §7.2); checked by the intake with a strict whitelist' },
+    escrow_sha256: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'SHA-256(JCS(escrow)), lowercase hex' },
+  },
+  dependentRequired: { escrow: ['escrow_sha256'], escrow_sha256: ['escrow'] },
+};

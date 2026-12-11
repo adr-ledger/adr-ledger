@@ -21,6 +21,7 @@ from .errors import (
     RecordInputError,
     StoreWriteError,
     ActionNotConfirmedError,
+    CustodyRequestError,
 )
 from .jcs import canonicalize, canonicalize_to_string
 from .numbers import coerce_numbers, es_number_str
@@ -51,6 +52,6 @@ __all__ = [
     "es_number_str", "STORE_FORMAT", "LedgerError", "StoreWriteError", "RecordInputError", "CanonicalizationError",
     "FailClosedError", "LedgerRejectedError", "ReceiptInvalidError", "recorded_action", "RecordedActionOutcome",
     "reconcile_tag", "mcp_call_digest", "mcp_outcome_digest", "reconcile_fields_for_call", "reconcile_fields_for_outcome",
-    "with_reconcile", "ActionNotConfirmedError", "require_confirmation", "DEFAULT_CONFIRM_ACTION_CLASSES", "canonical_hash",
+    "with_reconcile", "ActionNotConfirmedError", "CustodyRequestError", "require_confirmation", "DEFAULT_CONFIRM_ACTION_CLASSES", "canonical_hash",
     "confirmation_binding", "confirmation_content_problems", "provider_request_ids", "with_provider_ids", "EscrowError", "escrow_key_id", "generate_escrow_key_pair", "open_escrow", "seal_escrow", "seal_escrow_padded",
 ]

@@ -159,3 +159,16 @@ V-only 部署者（無後台角色）不得申請；其受通知、取得證明�
 | 驗證器 | 多份證明書同時提供時列出「證明書版本（舊 → 新）」（報告欄位 `certificate_versions[]`：`certificate_id`、`file`、`issued_at`、`content_hash`、`supersedes`、`superseded_by`、`status ∈ {current, superseded}`、`predecessor_provided`）。宣稱取代前版之證明書另有檢查 `cert.supersedes`：前版有提供 → 比對編號、內容雜湊、出具時間、同一租戶同一日誌同一批紀錄、前版較早，不符為 ✗（兩份證明書宣稱取代同一前版亦為 ✗）；兩份 ADR Ledger 簽章須都通過才為 ✓；前版未提供 → 未驗、**不影響結論**。驗證器只看得到提供之檔案：`current` 只表示其中沒有更新的版本，是否另有新版須向 ADR Ledger 查詢 |
 
 **雲端代理人平台之版本跳動（本版只新增一條限制文字，不新增主張或檢查）**：每項 `L<seq>-config` 主張之 `limitations` 增列固定文字 `PLATFORM_VERSION_NOTE_ZH`——代理人建於雲端代理人平台時，動作當下平台回報之代理人版本記在原文（雜湊欄位 `platform_agent_version`），ADR Ledger 看不到；持有人提出原文後，驗證器三段比對之 `compare.platform` 標示「執行時版本跳動但無對應設定紀錄」（該版本設定未經 SDK 記錄，例如於平台主控台手動修改）。三段比對不影響驗證結論。
+
+## v0.1.9 增補：原文託管狀態（E1）
+
+`subject.records[]` 每筆選填 `original_custody`（只在該筆曾託管或租戶當時為 `hash_only` 時出現；v0.1.8 以前之證明書與未託管紀錄不變）：
+
+| `state` | 固定文字（`label`） | 其他欄 |
+|---|---|---|
+| `escrowed` | 原文已密封託管（密文與指紋同時送達、同一交易寫入） | `escrow_sha256`、`escrowed_at` |
+| `released` | 原文已依授權釋出（釋出事件已公開記錄） | 同上＋`releases[{release_id, trigger, executed_at}]` |
+| `wraps_destroyed` | 原文已依刪除登記銷毀金鑰包裝（內容不可回復；指紋與收據保留） | 同上＋`destruction{destroyed_at, backup_expires_at, complete}` |
+| `hash_only` | 原文未託管（企業方案書面約定只存指紋） | — |
+
+HTML／PDF 於「所列紀錄」該筆標示同一固定文字；`wraps_destroyed` 另列銷毀日與備份屆期日，屆期前註明「前不宣告完成」。證明書簽章網域與驗證規則不變。

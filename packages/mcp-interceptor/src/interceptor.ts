@@ -18,7 +18,7 @@ import {
   type LedgerClient,
   type RecordHandle,
 } from '@adr-ledger/sdk';
-import { mcpCallDigest, mcpOutcomeDigest, normalizeErrorMessage, TRACE_META_KEY, type McpOutcome } from './digest.js';
+import { INPUT_SUMMARY_META_KEY, mcpCallDigest, mcpOutcomeDigest, normalizeErrorMessage, TRACE_META_KEY, type McpOutcome } from './digest.js';
 import {
   classifyTools,
   DEFAULT_UNCLASSIFIED_POLICY,
@@ -58,6 +58,11 @@ export interface InterceptorEvent {
   record_hash?: string;
   status?: RecordHandle['status'];
   detail?: string;
+  /**
+   * E2: why ADR Ledger refused / has not yet accepted the record, as noted by the LedgerClient (e.g. "422 escrow_required",
+   * "422 escrow_hash_mismatch", "503 …"). Set on record_error and blocked events when known.
+   */
+  ledger_error?: string;
   /** tool_classification only: how each listed tool will be treated (confirm, then pin it in `tools`). */
   classification?: ToolClassification[];
 }
@@ -95,6 +100,26 @@ export interface CallInfo {
   meta?: Record<string, unknown>;
   /** Explicit trace id (overrides meta / request id). */
   trace_id?: string;
+  /**
+   * E2: raw user input behind this call (overrides meta[INPUT_SUMMARY_META_KEY]). Same rule as the SDK's intent
+   * `input_summary`: hashed always; raw copy in ext.input_summary only with includeRawInput (default true).
+   */
+  input_summary?: unknown;
+}
+
+/** E2: the input summary of a call: explicit > _meta[INPUT_SUMMARY_META_KEY] > none. */
+export function resolveInputSummary(c: CallInfo): unknown {
+  if (c.input_summary !== undefined) return c.input_summary;
+  return c.meta?.[INPUT_SUMMARY_META_KEY];
+}
+
+/** E2: a hint appended to escrow-related refusals so operators know what to fix. */
+function escrowHint(err: string | undefined): string | undefined {
+  if (!err) return undefined;
+  if (err.includes('escrow_required')) return `${err} (this tenant requires adr-escrow/3: configure \`custody\` on the interceptor's LedgerClient)`;
+  if (/escrow_(hash_mismatch|mismatch|layer_key_unknown)/.test(err) || (err.startsWith('422 schema_invalid') && err.includes('escrow')))
+    return `${err} (the escrow sent with the record was refused; check the custody keys against GET /v1/public/escrow-layer-keys)`;
+  return err;
 }
 
 export interface Ticket {
@@ -142,7 +167,7 @@ export class McpLedgerInterceptor {
   /** Creates the interceptor and records its config (tool table, capture policy, recorder label). */
   static async create(o: McpInterceptorOptions): Promise<McpLedgerInterceptor> {
     const ic = new McpLedgerInterceptor(o);
-    await o.ledger.recordConfig({
+    const cfg = await o.ledger.recordConfig({
       tool_manifest: o.config?.tool_manifest ?? {
         interceptor: INTERCEPTOR_VERSION,
         tool_policies: o.tools ?? {},
@@ -157,6 +182,11 @@ export class McpLedgerInterceptor {
       authorization_scope: o.config?.authorization_scope,
       ext: { adr_recorder: ic.mark },
     });
+    if (cfg.status === 'rejected') {
+      // E2: e.g. 422 escrow_required when the service requires custody and this LedgerClient has none — say so at start-up.
+      const err = escrowHint(ic.ledgerError(cfg.record_hash));
+      ic.emit({ type: 'record_error', tool_name: '*', trace_id: '-', record_hash: cfg.record_hash, status: cfg.status, detail: `config record rejected by ADR Ledger: ${err ?? 'rejected'}`, ledger_error: err });
+    }
     return ic;
   }
 
@@ -196,6 +226,12 @@ export class McpLedgerInterceptor {
     return rows;
   }
 
+  private ledgerError(recordHash: string | undefined): string | undefined {
+    if (!recordHash) return undefined;
+    const l = this.o.ledger as LedgerClient & { lastError?: (h: string) => string | null };
+    return (typeof l.lastError === 'function' ? l.lastError(recordHash) : null) ?? undefined;
+  }
+
   private closedFor(policy: ResolvedPolicy): boolean {
     return this.failPolicy[policy.action_class] === 'closed' || (policy.unclassified && this.unclassifiedPolicy === 'closed');
   }
@@ -222,6 +258,7 @@ export class McpLedgerInterceptor {
     const trace = resolveTraceId(c);
     const policy = resolvePolicy(c.tool_name, c.arguments, this.o.tools, this.o.classify);
     const digest = mcpCallDigest(c.tool_name, c.arguments);
+    const inputSummary = resolveInputSummary(c);
     try {
       const h = await this.o.ledger.recordIntent({
         action_class: policy.action_class,
@@ -232,10 +269,16 @@ export class McpLedgerInterceptor {
         parameters: c.arguments ?? {},
         trace_id: trace,
         session_id: c.session_id,
+        ...(inputSummary !== undefined ? { input_summary: inputSummary } : {}),
         ...(this.o.reconcileKey ? { reconcile_tag: reconcileTag(this.o.reconcileKey, trace, digest) } : {}),
         ext: { adr_recorder: this.mark, adr_reconcile: { content_digest: digest }, mcp: this.mcpExt(c), policy_source: policy.source },
       });
       this.emit({ type: 'intent_recorded', tool_name: c.tool_name, trace_id: trace, record_hash: h.record_hash, status: h.status });
+      if (h.status === 'rejected') {
+        // E2: a refused intent is NOT evidence (no receipt, no escrow at ADR Ledger). Never report it as recorded.
+        const err = escrowHint(this.ledgerError(h.record_hash));
+        this.emit({ type: 'record_error', tool_name: c.tool_name, trace_id: trace, record_hash: h.record_hash, status: h.status, detail: `intent rejected by ADR Ledger: ${err ?? 'rejected'}`, ledger_error: err });
+      }
       if (h.status !== 'submitted' && this.closedFor(policy)) {
         // Only reachable for unclassified tools (the ledger client treats "other" per its own failPolicy, usually
         // open): apply fail-closed here — the tool is not executed, and a not_executed result is recorded like
@@ -255,8 +298,9 @@ export class McpLedgerInterceptor {
             this.emit({ type: 'record_error', tool_name: c.tool_name, trace_id: trace, detail: `not_executed result: ${(re as Error)?.message ?? String(re)}` });
           }
         }
-        this.emit({ type: 'blocked', tool_name: c.tool_name, trace_id: trace, record_hash: h.record_hash, detail });
-        return this.blockedDecision(c, policy, trace, 'fail_closed', detail, h);
+        const lerr = escrowHint(this.ledgerError(h.record_hash));
+        this.emit({ type: 'blocked', tool_name: c.tool_name, trace_id: trace, record_hash: h.record_hash, detail, ...(lerr ? { ledger_error: lerr } : {}) });
+        return this.blockedDecision(c, policy, trace, 'fail_closed', detail, h, lerr);
       }
       return { blocked: false, trace_id: trace, call: c, policy, intent: h };
     } catch (e) {
@@ -268,8 +312,9 @@ export class McpLedgerInterceptor {
         return { blocked: false, trace_id: trace, call: c, policy, intent: null };
       }
       const intent = e instanceof FailClosedError ? e.handle : null;
-      this.emit({ type: 'blocked', tool_name: c.tool_name, trace_id: trace, record_hash: intent?.record_hash, detail });
-      return this.blockedDecision(c, policy, trace, e instanceof FailClosedError ? 'fail_closed' : 'record_error', detail, intent);
+      const lerr = escrowHint(this.ledgerError(intent?.record_hash));
+      this.emit({ type: 'blocked', tool_name: c.tool_name, trace_id: trace, record_hash: intent?.record_hash, detail, ...(lerr ? { ledger_error: lerr } : {}) });
+      return this.blockedDecision(c, policy, trace, e instanceof FailClosedError ? 'fail_closed' : 'record_error', detail, intent, lerr);
     }
   }
 
@@ -280,6 +325,7 @@ export class McpLedgerInterceptor {
     reason: Blocked['reason'],
     detail: string,
     intent: RecordHandle | null,
+    ledgerError?: string,
   ): Blocked {
     const why = policy.unclassified
       ? `unclassified tool (action_class other by heuristic) is fail-closed under unclassifiedPolicy=closed`
@@ -299,6 +345,7 @@ export class McpLedgerInterceptor {
           action_class: policy.action_class,
           trace_id: trace,
           ...(policy.unclassified ? { unclassified: true } : {}),
+          ...(ledgerError ? { ledger_error: ledgerError } : {}),
         },
       },
     };
@@ -320,6 +367,10 @@ export class McpLedgerInterceptor {
         ext: { adr_recorder: this.mark, adr_reconcile: { content_digest: digest }, mcp: this.mcpExt(t.call) },
       });
       this.emit({ type: 'result_recorded', tool_name: t.call.tool_name, trace_id: t.trace_id, record_hash: h.record_hash, status: h.status });
+      if (h.status === 'rejected') {
+        const err = escrowHint(this.ledgerError(h.record_hash));
+        this.emit({ type: 'record_error', tool_name: t.call.tool_name, trace_id: t.trace_id, record_hash: h.record_hash, status: h.status, detail: `result rejected by ADR Ledger: ${err ?? 'rejected'}`, ledger_error: err });
+      }
       return h;
     } catch (e) {
       this.emit({ type: 'record_error', tool_name: t.call.tool_name, trace_id: t.trace_id, detail: `result: ${(e as Error)?.message ?? String(e)}` });

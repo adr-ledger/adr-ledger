@@ -18,7 +18,7 @@ export interface Variant {
 export function verifyReceiptAgainst(
   receipt: unknown,
   variants: Variant[],
-  expect: { recordHash: string; agentId: string; signerKeyId: string },
+  expect: { recordHash: string; agentId: string; signerKeyId: string; /** v0.1.9 (E1): sent with the record → must be committed */ escrowSha256?: string },
   ledgerKey: (keyId: string) => Uint8Array | undefined,
 ): { receipt: Receipt; late: boolean } {
   const r = receipt as Receipt;
@@ -32,6 +32,9 @@ export function verifyReceiptAgainst(
   if (p.agent_id !== expect.agentId) throw new ReceiptInvalidError('receipt agent_id mismatch', 'agent_mismatch');
   if (p.signer_key_id !== expect.signerKeyId) throw new ReceiptInvalidError('receipt signer_key_id mismatch', 'signer_mismatch');
   if (!Number.isSafeInteger(p.seq) || p.seq < 0 || p.tree_size !== p.seq + 1) throw new ReceiptInvalidError('receipt tree_size != seq + 1', 'malformed');
+  if (expect.escrowSha256 !== undefined && (p as { escrow_sha256?: string }).escrow_sha256 !== expect.escrowSha256) {
+    throw new ReceiptInvalidError('receipt does not commit to the escrow envelope that was sent (escrow_sha256)', 'escrow_not_committed');
+  }
   for (const v of variants) {
     const leaf = toHex(
       leafHash(
@@ -42,6 +45,7 @@ export function verifyReceiptAgainst(
           received_at: p.received_at,
           record: v.record,
           submission_sig: v.signature,
+          ...(expect.escrowSha256 !== undefined ? { escrow_sha256: expect.escrowSha256 } : {}),
         }),
       ),
     );

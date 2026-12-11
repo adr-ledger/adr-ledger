@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // adr-verify：ADR Ledger 開源驗證器（離線；不連線 ADR Ledger 的任何服務）。
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { parseArgs } from 'node:util';
 import { formatText } from './format.js';
 import { parseHeadersJson, parseTsaRootFile } from './l2l3.js';
 import { parseJsonStrict } from './strict-json.js';
-import { openEscrowFile, parseEscrowKey } from './escrow.js';
+import { escrowChecks, formatEscrowText, openEscrowInputs, parseEscrowKey, type EscrowOpenOutcome } from './escrow.js';
 import type { NamedJson } from './inputs.js';
 import { EXIT_CODE, verifyFiles, type CaseReport } from './verify.js';
 
@@ -30,8 +30,12 @@ const USAGE = `用法：adr-verify [選項] <檔案…>
       --block-headers <檔>  比特幣區塊頭 JSON（{"<高度>": "<80 bytes hex>"}）；主網錨定必備
                          （取自自有 Bitcoin Core 或兩個公開來源交叉比對；未給時，主網只採用能鏈回內建檢查點之證明包快照）
       --mirror <檔或目錄>  公開樹根鏡像快照（adrl-mirror/1；可重複），參與跨證明包 STH 比對
-      --escrow <檔>      託管信封（可重複）：以 --escrow-key 解密取得原文包後一併驗證
-      --escrow-key <檔>  託管收件人私鑰檔（{"secret_key": "<base64url>"}；tools/escrow keygen 之輸出）
+      --escrow <檔>      託管輸入（可重複）：以 --escrow-key 解密取得原文包後一併驗證。可為
+                         託管信封（adr-escrow/1、/2、/3）、託管取回回應（{"envelope": …}）或釋出包
+                         （type=escrow_release_package）；全程本機解密
+      --escrow-key <檔>  私鑰檔（{"secret_key": "<base64url>"}；tools/escrow keygen 之輸出）：
+                         /1、/2 為收件人私鑰；/3 信封為代理商自鑰或部署者鑰；釋出包為申請時之一次性私鑰
+      --escrow-export <目錄>  另將解出之原文包（04 §1 格式，含鹽、不含主秘密）寫入此目錄
       --bitcoin-network <mainnet|regtest>
                          預設 mainnet；regtest 僅供示範，報告標示「不具證據力」
       --strict           時間點（檢查 4）、錨定（檢查 5）未驗時，結論為「無法驗證」
@@ -43,6 +47,7 @@ const USAGE = `用法：adr-verify [選項] <檔案…>
 例：adr-verify bundle.json --record original.json --trust-key <ADR Ledger 公開之金鑰指紋>
     adr-verify config.*.json intent.*.json result.*.json --trust-key <指紋> --json
     adr-verify bundle.json --escrow envelope.json --escrow-key my-escrow-key.json --trust-key <指紋>
+    adr-verify bundle.json --escrow release-package.json --escrow-key requester-key.json --trust-key <指紋>
     示範（demo 金鑰、regtest，不具證據力）：
     adr-verify examples/demo/*.json --trust-key $(cut -d' ' -f2 examples/demo/trusted-keys.txt) \
       --tsa-root examples/l2l3-demo/demo-tsa-root.crt \
@@ -65,6 +70,7 @@ async function main(argv: string[]): Promise<number> {
         mirror: { type: 'string', multiple: true },
         escrow: { type: 'string', multiple: true },
         'escrow-key': { type: 'string' },
+        'escrow-export': { type: 'string' },
         'bitcoin-network': { type: 'string' },
         strict: { type: 'boolean' },
         json: { type: 'boolean' },
@@ -103,6 +109,7 @@ async function main(argv: string[]): Promise<number> {
     process.stderr.write('--escrow 須搭配 --escrow-key\n');
     return 64;
   }
+  let escrow: EscrowOpenOutcome | undefined;
   if (v['escrow-key'] !== undefined) {
     let key: Uint8Array;
     try {
@@ -111,15 +118,34 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(`無法讀取託管私鑰 ${v['escrow-key']}：${(e as Error).message}\n`);
       return 64;
     }
+    const inputs: NamedJson[] = [];
     for (const p of v.escrow ?? []) {
       try {
-        files.push(await openEscrowFile(key, readJson(p, basename(p))));
+        inputs.push(readJson(p, basename(p)));
       } catch (e) {
-        process.stderr.write(`無法解密託管信封 ${p}：${(e as Error).message}\n`);
+        key.fill(0);
+        process.stderr.write(`無法讀取託管輸入 ${p}：${(e as Error).message}\n`);
         return 64;
       }
     }
+    escrow = await openEscrowInputs(key, inputs);
     key.fill(0);
+    if (escrow.failures.length) {
+      for (const f of escrow.failures) process.stderr.write(`無法解密託管信封 ${f.source}：${f.error}\n`);
+      return 64;
+    }
+    if (v['escrow-export'] !== undefined) {
+      try {
+        mkdirSync(v['escrow-export'], { recursive: true });
+        for (const [i, o] of escrow.opened.entries()) {
+          writeFileSync(join(v['escrow-export'], `${String(i + 1).padStart(3, '0')}-${o.record_hash.slice(0, 16)}.original.json`), JSON.stringify(o.original.json, null, 2) + '\n');
+        }
+      } catch (e) {
+        process.stderr.write(`無法寫入 ${v['escrow-export']}：${(e as Error).message}\n`);
+        return 64;
+      }
+    }
+    files.push(...escrow.opened.map((o) => o.original));
   }
   const mirror: NamedJson[] = [];
   for (const p of v.mirror ?? []) {
@@ -165,8 +191,19 @@ async function main(argv: string[]): Promise<number> {
       ...(mirror.length ? { mirror } : {}),
     },
   );
-  if (v.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');
-  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + '\n');
+  const escrowReport = escrow?.opened.map((o) => ({
+    source: o.source,
+    original: o.original.name,
+    format: o.format,
+    via: o.via,
+    ...(o.release_id ? { release_id: o.release_id } : {}),
+    record_hash: o.record_hash,
+    checks: escrowChecks(o, files),
+  }));
+  if (v.json) process.stdout.write(JSON.stringify(escrowReport ? { ...report, escrow: escrowReport } : report, null, 2) + '\n');
+  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + (escrow ? formatEscrowText(escrow, files) : '') + '\n');
+  // 託管承諾不符＝不一致（同主流程：任何 ✗ 即不一致）
+  if (escrowReport?.some((x) => x.checks.some((c) => c.status === 'fail'))) return EXIT_CODE.inconsistent;
   return EXIT_CODE[report.verdict];
 }
 

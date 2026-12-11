@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS escrow_items (
   attempts         INTEGER NOT NULL DEFAULT 0,
   last_error       TEXT
 );
+-- v0.1.9 (E1) original custody: the adr-escrow/3 envelope sent in the SAME request as the record (sealed once, in the same
+-- SQLite transaction as the record, so retries resend identical bytes). Added table; store format string unchanged.
+CREATE TABLE IF NOT EXISTS custody_envelopes (
+  record_hash    TEXT PRIMARY KEY,
+  envelope       TEXT NOT NULL,
+  escrow_sha256  TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
 `;
 
 export interface StoredRecord {
@@ -177,6 +185,7 @@ export class OriginalStore {
     zeroHash: string,
     meta?: Record<string, string>,
     beforeCommit?: () => void,
+    custody?: { envelope: string; escrow_sha256: string },
   ): number {
     try {
       this.db.exec('BEGIN IMMEDIATE');
@@ -212,6 +221,11 @@ export class OriginalStore {
            ON CONFLICT(agent_id) DO UPDATE SET head = excluded.head, count = chain.count + 1`,
         )
         .run(row.agent_id, row.record_hash);
+      if (custody) {
+        this.db
+          .prepare('INSERT INTO custody_envelopes(record_hash, envelope, escrow_sha256, created_at) VALUES (?, ?, ?, ?)')
+          .run(row.record_hash, custody.envelope, custody.escrow_sha256, row.created_at);
+      }
       for (const [k, v] of Object.entries(meta ?? {})) this.setMeta(k, v);
       beforeCommit?.();
       this.db.exec('COMMIT');
@@ -224,6 +238,34 @@ export class OriginalStore {
       }
       if (e instanceof ChainMovedError) throw e;
       throw new StoreWriteError(`original store write failed (nothing was sent): ${(e as Error).message}`, e);
+    }
+  }
+
+  /** v0.1.9 (E1): the custody envelope stored with a record (null when custody was off for it, or after local deletion). */
+  custodyEnvelope(recordHash: string): { envelope: string; escrow_sha256: string } | null {
+    const r = this.db.prepare('SELECT envelope, escrow_sha256 FROM custody_envelopes WHERE record_hash = ?').get(recordHash) as
+      | { envelope: string; escrow_sha256: string }
+      | undefined;
+    return r ? { envelope: r.envelope, escrow_sha256: r.escrow_sha256 } : null;
+  }
+
+  /**
+   * v0.1.9 (E1): local half of a lawful deletion (ADR Ledger deleted its wraps first): the full record and m are overwritten
+   * (`{}` / empty secret), the custody envelope and any 原文加密託管 escrow copy are deleted; the row, chain and receipt stay.
+   */
+  purgeOriginals(recordHashes: string[], at: string): void {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const h of recordHashes) {
+        this.db.prepare(`UPDATE records SET full_record = '{}', record_secret = x'' WHERE record_hash = ?`).run(h);
+        this.db.prepare('DELETE FROM custody_envelopes WHERE record_hash = ?').run(h);
+        this.db.prepare('DELETE FROM escrow_items WHERE record_hash = ?').run(h);
+        this.setMeta(`destroyed:${h}`, at);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
     }
   }
 

@@ -52,3 +52,8 @@
 9. L3 區塊頭來源（v0.1.2 增補）：比特幣**主網**不得以證明包所附 `bitcoin_headers` 快照為唯一來源（單塊工作量只證明花了多少雜湊）；未自備區塊頭時 L3 為未驗。自備區塊頭須通過主網最低工作量下限，並於內建難度期檢查點表非空時，每塊 nBits 符合所屬期、自檢查點以 prev-hash 連續相連。regtest 僅示範，不具證據力。
 
 每一項輸出 `pass` / `fail` / `not_provided`，總結不得把 `not_provided` 算成 `pass`。
+
+## v0.1.9 增補（E1）
+
+- 證明包格式不變；`entry.leaf_input` 可能多 `escrow_sha256`（03 §8），驗證器照舊以整個日誌項目重算葉雜湊。
+- 原文包（§1）仍為 `{record, salt}`：託管密文經代理商自鑰（`owner` 包裝）或依 06-escrow §7.6 釋出取得 `ck` 後，以 core `openEscrowCustodyContent` 解得 `{record, m}`，其 `original` 即本格式。驗證器網頁內建 `/3` 解密為後續工作（本批未做）。

@@ -11,7 +11,7 @@ from .jcs import canonicalize
 
 def verify_receipt_against(
     receipt, variants: List[Dict], *, record_hash: str, agent_id: str, signer_key_id: str,
-    ledger_key: Callable[[str], Optional[bytes]],
+    ledger_key: Callable[[str], Optional[bytes]], escrow_sha256: Optional[str] = None,
 ) -> Tuple[dict, bool]:
     """variants: [{"late": bool, "record": {...}, "signature": {...}}]. Returns (receipt, late)."""
     if not isinstance(receipt, dict) or not isinstance(receipt.get("payload"), dict) or not isinstance(receipt.get("signature"), dict):
@@ -33,10 +33,13 @@ def verify_receipt_against(
     seq = p.get("seq")
     if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0 or p.get("tree_size") != seq + 1:
         raise ReceiptInvalidError("receipt tree_size != seq + 1", "malformed")
+    if escrow_sha256 is not None and p.get("escrow_sha256") != escrow_sha256:
+        raise ReceiptInvalidError("receipt does not commit to the escrow envelope that was sent (escrow_sha256)", "escrow_not_committed")
     for v in variants:
         leaf = to_hex(leaf_hash(canonicalize({
             "spec": SPEC_ID, "log_id": p.get("log_id"), "seq": seq, "received_at": p.get("received_at"),
             "record": v["record"], "submission_sig": v["signature"],
+            **({"escrow_sha256": escrow_sha256} if escrow_sha256 is not None else {}),
         })))
         if leaf == p.get("leaf_hash"):
             return receipt, bool(v["late"])

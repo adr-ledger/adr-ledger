@@ -27,6 +27,7 @@ adr-verify ... --json          # machine-readable report
 adr-verify ... --strict        # timestamp and anchor become required
 adr-verify ... --tsa-root <root.crt> --block-headers <headers.json>
 adr-verify bundle.json --escrow envelope.json --escrow-key key.json      # decrypt an escrow envelope first
+adr-verify bundle.json --escrow release-package.json --escrow-key requester-key.json --escrow-export out/
 ```
 
 **Step one is always the key fingerprint.** The ledger key attached to a proof bundle is only a snapshot: anyone can
@@ -56,6 +57,19 @@ revocation log at `/keys/` (English `/en/keys/`; machine-readable `/keys/keys.js
 - **Escrow envelopes `adr-escrow/2`.** Encrypted originals are now length-padded to 4096-byte blocks so their size
   does not reveal the content; `--escrow` decrypts both `/1` and `/2` envelopes. Recipient keys can be revoked; an
   envelope sealed to a revoked key still decrypts with the private key you hold — revocation only stops new uploads.
+- **Escrow `adr-escrow/3` (spec v0.1.10).** `--escrow` (web page: "decrypt escrow") also accepts an `/3` envelope — or
+  the response of `GET /v1/escrow/sealed/{record_hash}` (`{"envelope": …}`) — opened with the agent operator's own key
+  (`owner` wrap) or the deployer's key (`deployer` wrap), and a release package (`type: escrow_release_package`) opened
+  with the one-time private key generated for that release request (the content key is re-sealed to it and bound to the
+  `release_id`). Decryption is local; nothing is uploaded. The record hash is recomputed from the record and its secret
+  and must equal the envelope header; the decrypted original (record + salt, never the secret) joins the normal checks
+  and can be saved (`--escrow-export <dir>`, or the download button on the page). When the record's proof bundle or
+  certificate is also given, `escrow.commitment` compares `escrow_sha256` with what ADR Ledger committed to at intake
+  (log entry and receipt, or the certificate's `original_custody`): for an envelope it is recomputed from the envelope;
+  a release package carries no wraps, so only its stated value is compared. A mismatch is a failure (exit 1); without a
+  bundle or certificate it is "not verified". If the custodian layer was handed over, ADR Ledger returns the new wraps
+  and the recomputed value differs — compare with the envelope as received. An input that cannot be decrypted (wrong
+  key, altered ciphertext or `release_id`, bad padding, `/2` relabelled `/3`) exits 64.
 - **Cloud agent platforms (platform mode).** When the agent runs on a hosted agent platform, the SDK records the
   platform name, agent id and version as hashed fields. With the deployer's stored configuration, the configuration the
   agent loaded and the action, the three-way comparison also reports `compare.platform`: a runtime version that differs

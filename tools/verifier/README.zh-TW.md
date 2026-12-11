@@ -38,6 +38,8 @@ node dist/adr-verify.mjs ... --block-headers <headers.json>    # 自備比特幣
 node dist/adr-verify.mjs ... --bitcoin-network regtest         # 僅示範：報告與結論旁標示「regtest 示範，不具證據力」
 node dist/adr-verify.mjs ... --mirror <鏡像目錄或檔>            # 公開樹根鏡像（adrl-mirror/1），參與跨證明包比對（可重複）
 node dist/adr-verify.mjs bundle.json --escrow env.json --escrow-key key.json   # 以託管收件人私鑰解密信封取得原文包
+node dist/adr-verify.mjs bundle.json --escrow release-package.json --escrow-key requester-key.json --escrow-export out/
+                                                               # 釋出包＋申請時之一次性私鑰；另存原文包（含鹽、不含主秘密）
 node dist/adr-verify.mjs certificate.json --record ...         # 存證證明書：驗 ADR Ledger 簽章、內含證明包、保管鏈頭錨定
 ```
 
@@ -73,7 +75,7 @@ node dist/adr-verify.mjs examples/demo/*.json --trust-key $FP \
 
 直接用瀏覽器開 `dist/adr-verify.html`（file:// 即可，斷網可用），把原文檔與證明包（或證明書）拖進去。檔案只在本機計算，頁面不發任何網路請求。
 
-拖放區下方即「第一步：比對 ADR Ledger 金鑰指紋」（`--trust-key`）；未釘選時頁面頂端以紅色醒目提示、結論「無法驗證」；以 demo 金鑰驗證時頂端與結論旁標示「demo 金鑰，不具證據力」。「進階選項」與 CLI 對應：TSA 根憑證（`--tsa-root`，可多個）、比特幣區塊頭 JSON（`--block-headers`）、公開鏡像檔（`--mirror`，可多個）、解密託管（`--escrow`／`--escrow-key`；私鑰只在本頁記憶體中使用，不上傳、不儲存，「清除」即歸零）、regtest 開關（`--bitcoin-network regtest`）、嚴格模式（`--strict`）。網頁與 CLI 共用同一驗證核心（含 `packages/anchor-verify`），單檔約 236 KiB。
+拖放區下方即「第一步：比對 ADR Ledger 金鑰指紋」（`--trust-key`）；未釘選時頁面頂端以紅色醒目提示、結論「無法驗證」；以 demo 金鑰驗證時頂端與結論旁標示「demo 金鑰，不具證據力」。「進階選項」與 CLI 對應：TSA 根憑證（`--tsa-root`，可多個）、比特幣區塊頭 JSON（`--block-headers`）、公開鏡像檔（`--mirror`，可多個）、解密託管（`--escrow`／`--escrow-key`；私鑰只在本頁記憶體中使用，不上傳、不儲存，「清除」即歸零）、regtest 開關（`--bitcoin-network regtest`）、嚴格模式（`--strict`）。網頁與 CLI 共用同一驗證核心（含 `packages/anchor-verify`），單檔約 322 KiB。
 
 ## 輸入
 
@@ -85,6 +87,20 @@ node dist/adr-verify.mjs examples/demo/*.json --trust-key $FP \
 | 證明書 | `payload.type: "certificate"` | `docs/spec/06-certificate.md`；內含證明包自動取出逐筆驗證 |
 | 公開鏡像檔 | `format: "adrl-mirror/1"` | `keys.json`、`regions/<r>/sth/*.json`（`--mirror` 或直接混入） |
 | 託管信封 | `type: "escrow"` | 須以 `--escrow-key` 解密（spec 06-escrow） |
+| 託管取回回應 | `{"envelope": {type: "escrow", …}}` | `GET /v1/escrow/sealed/{record_hash}` 之回應；同上 |
+| 釋出包 | `type: "escrow_release_package"` | 以申請時之一次性私鑰（`--escrow-key`）解密（spec 06-escrow §7.6） |
+
+### 託管解密（adr-escrow/1、/2、/3；v0.1.10）
+
+全程在本機（CLI 或網頁）解密，不上傳任何資料；私鑰用完即歸零。
+
+| 輸入 | 私鑰 | 說明 |
+|---|---|---|
+| `/1`、`/2` 信封 | 收件人私鑰 | 背景上傳之舊格式；`escrow.commitment` 一律「未驗」（不在日誌項目承諾內） |
+| `/3` 信封或託管取回回應 | 代理商自鑰（`owner` 包裝）或部署者鑰（`deployer` 包裝） | 由信封重算 `escrow_sha256` |
+| 釋出包 | 申請時產生之一次性私鑰 | 內容金鑰重封綁定 `release_id`；釋出包不含收件時之包裝，只比對其所載 `escrow_sha256` |
+
+逐筆檢查：`escrow.decrypt`（解密成功，且原文＋主秘密重算之指紋＝信封標頭）、`escrow.commitment`（同時提供該筆之證明包或證明書時，與 ADR Ledger 收件時承諾之 `escrow_sha256`——日誌項目與收據，或證明書 `original_custody`——比對；不符 ✗、結束碼 1；未提供則「未驗」）。解出之原文包（04 §1：完整紀錄＋鹽，不含主秘密）自動加入一般驗證，並可另存（`--escrow-export <目錄>`；網頁每筆有「下載原文包」）。保管方層曾移交時，ADR Ledger 回傳之信封包裝為新版，重算值會與收件時不同；應以收件時之原信封比對。解不開者（錯鑰、密文或 `release_id` 被改、填充錯誤、`/2` 誤標 `/3`）結束碼 64，並逐筆列出原因。
 
 多筆時自動配對：先比對重算之 `record_hash`，再比對明文欄位（tenant、agent、phase、prev_hash、client_time）。
 

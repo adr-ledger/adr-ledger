@@ -58,3 +58,12 @@ class ActionNotConfirmedError(LedgerError):
         self.result = result
         self.detail = detail
         self.cause = cause
+
+
+class CustodyRequestError(LedgerError):
+    """v0.1.9 (E1): ADR Ledger refused a custody request (e.g. 409 legal_hold: a dispute preservation notice covers the records)."""
+
+    def __init__(self, message: str, error: str, details=None):
+        super().__init__(message)
+        self.error = error
+        self.details = details

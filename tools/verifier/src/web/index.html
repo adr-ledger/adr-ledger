@@ -185,6 +185,12 @@ ol.versions li .d { display: block; color: var(--muted); font-size: 13px; overfl
 .banner.alert { color: var(--bad); background: var(--bad-bg); border-color: color-mix(in srgb, var(--bad) 45%, transparent); font-weight: 500; }
 #opt-err:empty, #escrow-err:empty { display: none; }
 #escrow-err { color: var(--bad); }
+#escrow-status ul { list-style: none; margin: 6px 0 0; padding: 0; }
+#escrow-status li.eo { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 6px; overflow-wrap: anywhere; }
+#escrow-status li.eo .ec { display: block; margin-top: 4px; }
+#escrow-status li.eo .ec.fail { color: var(--bad); }
+#escrow-status li.eo .ec.pass { color: var(--ok); }
+#escrow-status li.eo button { margin-top: 6px; }
 #opt-err { color: var(--bad); }
 footer { margin-top: 48px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--rule); padding-top: 16px; }
 footer b { color: var(--ink); }
@@ -266,17 +272,17 @@ footer b { color: var(--ink); }
         <input type="file" id="mirror" multiple accept=".json,application/json" hidden>
       </div>
       <div>
-        <label for="escrow-env">解密託管：託管信封＋收件人私鑰 → 原文包（私鑰只在本頁記憶體中使用，不上傳、不儲存；按「清除」即自記憶體抹除）</label>
+        <label for="escrow-env">解密託管：託管檔案＋對應私鑰 → 原文包（私鑰只在本頁記憶體中使用，不上傳、不儲存；按「清除」即自記憶體抹除）</label>
         <div class="row">
-          <button type="button" id="escrow-env-pick">選擇託管信封</button>
+          <button type="button" id="escrow-env-pick">選擇託管檔案</button>
           <span class="note" id="escrow-env-list">未選擇</span>
         </div>
         <div class="row">
-          <button type="button" id="escrow-key-pick">載入收件人私鑰</button>
+          <button type="button" id="escrow-key-pick">載入私鑰</button>
           <button type="button" id="escrow-clear">清除</button>
           <span class="note" id="escrow-key-name">未載入</span>
         </div>
-        <p class="note" id="escrow-status"></p>
+        <div class="note" id="escrow-status"></div>
         <p class="note" id="escrow-err" role="alert"></p>
         <input type="file" id="escrow-env" multiple accept=".json,application/json" hidden>
         <input type="file" id="escrow-key" accept=".json,application/json,.txt" hidden>

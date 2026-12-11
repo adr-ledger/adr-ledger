@@ -21,6 +21,11 @@ import {
   ZERO_HASH,
   canonicalizeToString,
   CanonicalizationError,
+  escrowKeyId,
+  escrowSha256,
+  parseEscrowPublicKey,
+  sealEscrowCustody,
+  type EscrowCustodyKeys,
   keyFingerprint,
   SPEC_ID,
   verifySth,
@@ -37,6 +42,7 @@ import {
   ReceiptInvalidError,
   RecordInputError,
   StoreWriteError,
+  CustodyRequestError,
 } from './errors.js';
 import { contentHash, isHex64, toolManifestContentHash } from './hashing.js';
 import { coerceNumbers } from './numbers.js';
@@ -140,6 +146,8 @@ export class LedgerClient {
   private breakerFailures = 0;
   private closed = false;
   private readonly escrow: EscrowWorker | null = null;
+  /** v0.1.9 (E1): adr-escrow/3 wrap keys (null = custody off). */
+  private readonly custodyKeys: EscrowCustodyKeys | null = null;
 
   private constructor(private readonly opts: LedgerClientOptions) {
     this.failPolicy = effectiveFailPolicy(opts.failPolicy);
@@ -154,6 +162,14 @@ export class LedgerClient {
       ? opts.ledgerKeys
       : JSON.parse(this.store.getMeta('ledger_keys') ?? '[]');
     for (const k of pins) this.ledgerKeys.set(k.key_id, fromB64url(k.public_key));
+    if (opts.custody) {
+      try {
+        this.custodyKeys = custodyKeysFrom(opts.custody);
+      } catch (e) {
+        this.store.close();
+        throw e;
+      }
+    }
     if (opts.escrow) {
       try {
         this.escrow = new EscrowWorker(opts.escrow, this.store, this.transport, { tenantId: opts.tenantId, agentId: opts.agentId }, (e) => this.emit(e), this.now);
@@ -279,7 +295,11 @@ export class LedgerClient {
         ...providerIdFields(input),
         ...platformRuntimeFields(input.platform, ctx),
         ...(input.fields ?? {}),
-        ext: input.ext,
+        // v0.1.9 (E1): includeRawInput (default true) keeps the raw user input in the full record (hashed; escrowed)
+        ext:
+          (this.opts.includeRawInput ?? true) && input.input_summary !== undefined
+            ? { ...(input.ext ?? {}), input_summary: input.input_summary }
+            : input.ext,
       };
       if (input.platform) {
         const p = hashed as Record<string, unknown>;
@@ -377,19 +397,54 @@ export class LedgerClient {
     return this.store.get(recordHash) ? this.handle(recordHash) : null;
   }
 
+  /**
+   * E2: the last delivery error noted for a record (e.g. "422 escrow_required" for a rejected record, "503 …" while
+   * queued); null when none or after it was submitted. Read-only; lets wrappers (MCP interceptor) report why ADR Ledger refused.
+   */
+  lastError(recordHash: string): string | null {
+    return this.store.get(recordHash)?.last_error ?? null;
+  }
+
+  /** v0.1.9 (E1): the adr-escrow/3 envelope sent with a record (null when custody was off for it, or after deletion). */
+  custodyEnvelope(recordHash: string): Record<string, unknown> | null {
+    const c = this.store.custodyEnvelope(recordHash);
+    return c ? (JSON.parse(c.envelope) as Record<string, unknown>) : null;
+  }
+
+  /**
+   * v0.1.9 (E1) lawful deletion: asks ADR Ledger to destroy every wrap it holds (409 legal_hold while a dispute preservation notice
+   * covers a record), then overwrites the local original and m. The fingerprint, receipt and chain stay.
+   */
+  async destroyOriginals(recordHashes: string[], basis: 'data_subject_request' | 'retention_expiry' | 'contract_end' | 'other'): Promise<Record<string, unknown>> {
+    return this.locked(async () => {
+      for (const h of recordHashes) if (!isHex64(h)) throw new RecordInputError(`${h} is not a hex64 record_hash`);
+      const out = await this.transport.post('/v1/escrow/sealed/deletions', { record_hashes: recordHashes, basis });
+      if (out.kind !== 'ok') {
+        const body = (out as { body?: { error?: string; details?: unknown } }).body;
+        throw new CustodyRequestError(`ADR Ledger refused the deletion (${out.kind}${body?.error ? `: ${body.error}` : ''}); local originals kept`, body?.error ?? out.kind, body?.details);
+      }
+      this.store.purgeOriginals(recordHashes, this.now().toISOString());
+      this.emit({ type: 'originals_destroyed', detail: recordHashes.join(',') });
+      return out.body as Record<string, unknown>;
+    });
+  }
+
   /** Original package (spec 04 §1): full record + salt (= deriveSalt(m)); m is never exported. */
   exportOriginal(recordHash: string): OriginalBundle {
     const row = this.mustGet(recordHash);
+    this.assertNotDestroyed(recordHash);
     return originalFromRow(row);
   }
 
   exportEvidence(recordHash: string): EvidencePackage {
     const row = this.mustGet(recordHash);
+    this.assertNotDestroyed(recordHash);
     return {
       original: originalFromRow(row),
       // submitted: the variant ADR Ledger holds; otherwise the late variant (queued records are always flushed as late).
       envelope: envelopeOf(row, row.status === 'submitted' ? row.late_submission === 1 : true),
       receipt: row.receipt ? (JSON.parse(row.receipt) as Receipt) : null,
+      ...(this.store.custodyEnvelope(recordHash) ? { escrow: JSON.parse(this.store.custodyEnvelope(recordHash)!.envelope) } : {}),
       agent_key: { key_id: this.signer.keyId, alg: 'Ed25519', public_key: toB64url(this.signer.publicKey) },
     };
   }
@@ -399,6 +454,7 @@ export class LedgerClient {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     let n = 0;
     for (const row of this.store.all(this.opts.agentId)) {
+      if (this.store.getMeta(`destroyed:${row.record_hash}`)) continue; // v0.1.9: lawfully deleted originals are gone
       writeFileSync(join(dir, `${row.record_hash}.original.json`), JSON.stringify(originalFromRow(row), null, 2), { mode: 0o600 });
       writeFileSync(join(dir, `${row.record_hash}.evidence.json`), JSON.stringify(this.exportEvidence(row.record_hash), null, 2), { mode: 0o600 });
       n++;
@@ -416,7 +472,8 @@ export class LedgerClient {
     const receipt = JSON.parse(row.receipt) as Receipt;
     const env = envelopeOf(row, row.late_submission === 1);
     const p = receipt.payload;
-    const leafInput = { spec: SPEC_ID, log_id: p.log_id, seq: p.seq, received_at: p.received_at, record: env.record, submission_sig: env.signature };
+    const esc = (p as { escrow_sha256?: string }).escrow_sha256;
+    const leafInput = { spec: SPEC_ID, log_id: p.log_id, seq: p.seq, received_at: p.received_at, record: env.record, submission_sig: env.signature, ...(esc ? { escrow_sha256: esc } : {}) };
     const out = await this.transport.get(`/v1/logs/${p.log_id}/proof/inclusion?seq=${p.seq}`);
     if (out.kind !== 'ok') throw new ReceiptInvalidError(`inclusion proof unavailable: ${JSON.stringify(out)}`, 'proof_unavailable');
     const proof = out.body as { seq: number; tree_size: number; leaf_hash: string; audit_path: string[]; sth: any };
@@ -654,6 +711,13 @@ export class LedgerClient {
         if (e instanceof CanonicalizationError) throw new RecordInputError(`record cannot be canonicalized: ${e.message}`);
         throw e;
       }
+      // v0.1.9 (E1): seal the original (record + m) now, in memory; stored in the same SQLite transaction as the record and
+      // sent in the same request as the fingerprint. Sealing refuses a wrong preimage.
+      let custody: { envelope: string; escrow_sha256: string } | undefined;
+      if (this.custodyKeys) {
+        const env = await sealEscrowCustody(this.custodyKeys, { tenant_id: this.opts.tenantId, agent_id: this.opts.agentId, record_hash: recordHash, record: full, record_secret: m }, this.opts._testHooks?.custodyRng?.());
+        custody = { envelope: canonicalizeToString(env), escrow_sha256: escrowSha256(env) };
+      }
       const subSync = buildSubmission(full, recordHash, false);
       const subLate = buildSubmission(full, recordHash, true);
       const sigSync = await signObject(this.signer, 'submission', subSync);
@@ -677,6 +741,7 @@ export class LedgerClient {
           ZERO_HASH,
           metaFor?.(recordHash),
           this.opts._testHooks?.beforeCommit,
+          custody,
         );
       } catch (e) {
         if (e instanceof ChainMovedError) continue; // another writer on the same store; rebuild on the new head
@@ -775,7 +840,8 @@ export class LedgerClient {
   }
 
   private async sendRow(row: StoredRecord, late: boolean): Promise<SendResult> {
-    const env = envelopeOf(row, late);
+    const custody = this.store.custodyEnvelope(row.record_hash);
+    const env = custody ? { ...envelopeOf(row, late), escrow: JSON.parse(custody.envelope), escrow_sha256: custody.escrow_sha256 } : envelopeOf(row, late);
     const out = await this.transport.postRecord(env);
     await this.opts._testHooks?.afterSend?.(row.record_hash);
     let receiptBody: unknown;
@@ -816,7 +882,7 @@ export class LedgerClient {
       const v = verifyReceiptAgainst(
         receiptBody,
         [envelopeOf(row, false), envelopeOf(row, true)].map((e, i) => ({ late: i === 1, ...e }) as Variant),
-        { recordHash: row.record_hash, agentId: this.opts.agentId, signerKeyId: this.signer.keyId },
+        { recordHash: row.record_hash, agentId: this.opts.agentId, signerKeyId: this.signer.keyId, ...(custody ? { escrowSha256: custody.escrow_sha256 } : {}) },
         (id) => this.ledgerKeys.get(id),
       );
       this.store.markSubmitted(row.record_hash, v.late, JSON.stringify(v.receipt), this.now().toISOString());
@@ -830,6 +896,11 @@ export class LedgerClient {
       this.emit({ type: 'receipt_invalid', record_hash: row.record_hash, detail: e.message });
       return { kind: 'receipt_invalid', detail };
     }
+  }
+
+  private assertNotDestroyed(recordHash: string): void {
+    const at = this.store.getMeta(`destroyed:${recordHash}`);
+    if (at) throw new RecordInputError(`the original of ${recordHash} was destroyed (lawful deletion) at ${at}; only the fingerprint and receipt remain`);
   }
 
   private mustGet(recordHash: string): StoredRecord {
@@ -911,4 +982,24 @@ function envelopeOf(row: StoredRecord, late: boolean): EvidencePackage['envelope
 
 function originalFromRow(row: StoredRecord): OriginalBundle {
   return { spec: SPEC_ID, type: 'original', record: JSON.parse(row.full_record), salt: toB64url(deriveSalt(row.record_secret)) };
+}
+
+/** v0.1.9 (E1): validates and pins the custody keys (wrong length / low-order / key-id mismatch → refuse to start). */
+function custodyKeysFrom(c: NonNullable<LedgerClientOptions['custody']>): EscrowCustodyKeys {
+  const key = (name: string, v: string | undefined, required: boolean): Uint8Array | undefined => {
+    if (v === undefined && !required) return undefined;
+    const pk = parseEscrowPublicKey(v);
+    if (!pk) throw new RecordInputError(`custody.${name} must be a base64url X25519 public key (32 bytes)`);
+    return pk;
+  };
+  const k: EscrowCustodyKeys = {
+    owner: key('ownerPublicKey', c.ownerPublicKey, true)!,
+    operator: key('operatorPublicKey', c.operatorPublicKey, true)!,
+    custodian: key('custodianPublicKey', c.custodianPublicKey, true)!,
+    custodianBackup: key('custodianBackupPublicKey', c.custodianBackupPublicKey, false),
+    deployer: key('deployerPublicKey', c.deployerPublicKey, false),
+  };
+  if (c.operatorKeyId && escrowKeyId(k.operator) !== c.operatorKeyId) throw new RecordInputError('custody.operatorPublicKey does not match custody.operatorKeyId');
+  if (c.custodianKeyId && escrowKeyId(k.custodian) !== c.custodianKeyId) throw new RecordInputError('custody.custodianPublicKey does not match custody.custodianKeyId');
+  return k;
 }

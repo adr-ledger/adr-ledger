@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS records (
 );
 CREATE INDEX IF NOT EXISTS records_pending ON records(agent_id, status, local_id);
 CREATE TABLE IF NOT EXISTS chain (agent_id TEXT PRIMARY KEY, head TEXT NOT NULL, count INTEGER NOT NULL);
+-- v0.1.9 (E1) original custody: adr-escrow/3 envelope sent with the record (same table as the TS SDK).
+CREATE TABLE IF NOT EXISTS custody_envelopes (
+  record_hash    TEXT PRIMARY KEY,
+  envelope       TEXT NOT NULL,
+  escrow_sha256  TEXT NOT NULL,
+  created_at     TEXT NOT NULL
+);
 """
 
 _COLS = (
@@ -175,6 +182,7 @@ class OriginalStore:
         zero_hash: str,
         meta: Optional[Dict[str, str]] = None,
         before_commit: Optional[Callable[[], None]] = None,
+        custody: Optional[Dict[str, str]] = None,
     ) -> int:
         try:
             self.db.execute("BEGIN IMMEDIATE")
@@ -199,6 +207,11 @@ class OriginalStore:
                    ON CONFLICT(agent_id) DO UPDATE SET head = excluded.head, count = chain.count + 1""",
                 (row["agent_id"], row["record_hash"]),
             )
+            if custody:
+                self.db.execute(
+                    "INSERT INTO custody_envelopes(record_hash, envelope, escrow_sha256, created_at) VALUES (?, ?, ?, ?)",
+                    (row["record_hash"], custody["envelope"], custody["escrow_sha256"], row["created_at"]),
+                )
             for k, v in (meta or {}).items():
                 self.set_meta(k, v)
             if before_commit:
@@ -218,6 +231,27 @@ class OriginalStore:
 
     def _rows(self, sql: str, args=()) -> List[StoredRecord]:
         return [StoredRecord(*r) for r in self.db.execute(sql, args).fetchall()]
+
+    def custody_envelope(self, record_hash: str) -> Optional[Dict[str, str]]:
+        """v0.1.9 (E1): the custody envelope stored with a record (None when custody was off, or after local deletion)."""
+        r = self.db.execute("SELECT envelope, escrow_sha256 FROM custody_envelopes WHERE record_hash = ?", (record_hash,)).fetchone()
+        return {"envelope": r[0], "escrow_sha256": r[1]} if r else None
+
+    def purge_originals(self, record_hashes: List[str], at: str) -> None:
+        """v0.1.9 (E1): local half of a lawful deletion (same effect as TS purgeOriginals)."""
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            has_escrow_items = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='escrow_items'").fetchone()
+            for h in record_hashes:
+                self.db.execute("UPDATE records SET full_record = '{}', record_secret = x'' WHERE record_hash = ?", (h,))
+                self.db.execute("DELETE FROM custody_envelopes WHERE record_hash = ?", (h,))
+                if has_escrow_items:
+                    self.db.execute("DELETE FROM escrow_items WHERE record_hash = ?", (h,))
+                self.set_meta(f"destroyed:{h}", at)
+            self.db.execute("COMMIT")
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
 
     def get(self, record_hash: str) -> Optional[StoredRecord]:
         rows = self._rows(f"SELECT {','.join(_COLS)} FROM records WHERE record_hash = ?", (record_hash,))

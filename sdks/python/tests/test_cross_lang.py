@@ -62,6 +62,7 @@ def test_replay_operation_sequence(tmp_path):
         agent_id=ident["agent_id"], home_region=ident["home_region"],
         signer=(ident["key_id"], from_hex(ident["secret_key_hex"])), store_path=store,
         timeout=0.5, sync_retries=0, heartbeat_interval=0, flush_interval=0, now=lambda: now,
+        include_raw_input=False,  # v0.1.9: these rows predate include_raw_input (default True since v0.1.9)
         on_event=lambda e: events.append(e["type"]),
         _test_hooks={"new_secret": lambda: next(it), "sdk_version": ident["sdk_version"]},
     )
@@ -137,3 +138,48 @@ def test_provider_ids_and_confirmation_bindings_match_ts():
     for x in FIX["confirmation_bindings"]:
         assert confirmation_binding(x["input"]) == x["binding"]
         assert canonical_hash(confirmation_binding(x["input"])) == x["hash"]
+
+
+def test_custody_section_matches_ts(tmp_path):
+    """v0.1.9 (E1): include_raw_input (default) + adr-escrow/3 sealing with fixed keys and fixed sealing randomness — the
+    Python SDK stores byte-identical full records and custody envelopes."""
+    from adr_ledger.escrow import hpke_derive_key_pair
+
+    fx = FIX["custody"]
+    ident = FIX["identity"]
+    now = datetime.fromisoformat(FIX["now"].replace("Z", "+00:00"))
+    secrets = iter(from_hex(h) for h in fx["secrets_hex"])
+    rng = iter(fx["rng"])
+    pub = lambda h: to_b64url(hpke_derive_key_pair(from_hex(h))[1])  # noqa: E731
+    custody = {"owner_public_key": pub(fx["key_ikm_hex"]["owner"]), "operator_public_key": pub(fx["key_ikm_hex"]["operator"]),
+               "custodian_public_key": pub(fx["key_ikm_hex"]["custodian"])}
+    assert custody["owner_public_key"] == fx["custody_options"]["ownerPublicKey"]
+
+    def next_rng():
+        r = next(rng)
+        return {"ck": from_hex(r["ck_hex"]), "nonce": from_hex(r["nonce_hex"]), "ikm": {k: from_hex(v) for k, v in r["ikm_hex"].items()}}
+
+    store = str(tmp_path / "c.sqlite")
+    c = LedgerClient(
+        base_url="http://127.0.0.1:9", api_token="x", tenant_id=ident["tenant_id"], deployer_id=ident["deployer_id"],
+        agent_id=ident["agent_id"], home_region=ident["home_region"],
+        signer=(ident["key_id"], from_hex(ident["secret_key_hex"])), store_path=store,
+        timeout=0.5, sync_retries=0, heartbeat_interval=0, flush_interval=0, now=lambda: now, custody=custody,
+        _test_hooks={"new_secret": lambda: next(secrets), "custody_rng": next_rng, "sdk_version": ident["sdk_version"]},
+    )
+    handles = []
+    for o in fx["ops"]:
+        if o["op"] == "config":
+            handles.append(c.record_config(**o["input"]))
+        elif o["op"] == "intent":
+            try:
+                handles.append(c.record_intent(**o["input"]))
+            except FailClosedError as e:
+                handles.append(e.handle)
+        else:
+            handles.append(c.record_result(handles[o["intent_op"]], **o["input"]))
+    c.close()
+    s = OriginalStore(store)
+    rows = [{"record_hash": r.record_hash, "full_record": r.full_record, "custody": s.custody_envelope(r.record_hash)} for r in s.all()]
+    s.close()
+    assert rows == fx["rows"]

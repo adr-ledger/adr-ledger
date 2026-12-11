@@ -38,6 +38,7 @@ from .crypto import (
 )
 from .encoding import from_b64url, from_hex, to_b64url
 from .errors import (
+    CustodyRequestError,
     CanonicalizationError,
     FailClosedError,
     LedgerRejectedError,
@@ -133,6 +134,8 @@ class LedgerClient:
         flush_interval: float = 5.0,
         include_raw_result: bool = True,
         include_raw_platform_payload: bool = True,
+        include_raw_input: bool = True,
+        custody: Optional[Mapping[str, str]] = None,
         breaker_base: float = 2.0,
         breaker_max: float = 30.0,
         on_event: Optional[Callable[[dict], None]] = None,
@@ -150,6 +153,9 @@ class LedgerClient:
         self._sync_retries = sync_retries
         self._include_raw = include_raw_result
         self._include_raw_platform = include_raw_platform_payload
+        # v0.1.9 (E1): raw user input kept in the full record (hashed; escrowed), and adr-escrow/3 custody keys
+        self._include_raw_input = include_raw_input
+        self._custody_keys = _custody_keys_from(custody) if custody else None
         self._on_event = on_event
         self._hooks = _test_hooks or {}
         self._lock = threading.RLock()
@@ -379,7 +385,8 @@ class LedgerClient:
                 **_provider_id_fields(provider_request_id, provider_response_id),
                 **_platform_runtime_fields(platform, ctx),
                 **dict(fields or {}),
-                "ext": ext,
+                "ext": ({**dict(ext or {}), "input_summary": input_summary}
+                        if self._include_raw_input and input_summary is not _MISSING else ext),
             }
             if platform and ctx.get("platform_agent_version") is not None and (
                 hashed["platform_agent_version"] != ctx["platform_agent_version"] or hashed["platform_agent_id"] != ctx.get("platform_agent_id")
@@ -506,18 +513,49 @@ class LedgerClient:
         with self._lock:
             return self._handle(record_hash) if self.store.get(record_hash) else None
 
+    def custody_envelope(self, record_hash: str) -> Optional[dict]:
+        """v0.1.9 (E1): the adr-escrow/3 envelope sent with a record (None when custody was off, or after deletion)."""
+        with self._lock:
+            c = self.store.custody_envelope(record_hash)
+            return json.loads(c["envelope"]) if c else None
+
+    def destroy_originals(self, record_hashes: List[str], basis: str) -> dict:
+        """v0.1.9 (E1) lawful deletion: ADR Ledger destroys its wraps (409 legal_hold under a dispute preservation notice), then the
+        local original and m are overwritten. Fingerprint, receipt and chain stay."""
+        with self._lock:
+            for h in record_hashes:
+                if not isinstance(h, str) or len(h) != 64:
+                    raise RecordInputError(f"{h} is not a hex64 record_hash")
+            out = self._transport.post("/v1/escrow/sealed/deletions", {"record_hashes": list(record_hashes), "basis": basis})
+            if out.kind != "ok":
+                body = out.body if isinstance(out.body, dict) else {}
+                raise CustodyRequestError(f"ADR Ledger refused the deletion ({out.kind} {body.get('error', '')}); local originals kept",
+                                          body.get("error", out.kind), body.get("details"))
+            self.store.purge_originals(list(record_hashes), _iso(self._now()))
+            self._emit({"type": "originals_destroyed", "detail": ",".join(record_hashes)})
+            return out.body
+
     def export_original(self, record_hash: str) -> dict:
         with self._lock:
-            return _original_from_row(self._must_get(record_hash))
+            row = self._must_get(record_hash)
+            self._assert_not_destroyed(record_hash)
+            return _original_from_row(row)
+
+    def _assert_not_destroyed(self, record_hash: str) -> None:
+        at = self.store.get_meta(f"destroyed:{record_hash}")
+        if at:
+            raise RecordInputError(f"the original of {record_hash} was destroyed (lawful deletion) at {at}; only the fingerprint and receipt remain")
 
     def export_evidence(self, record_hash: str) -> dict:
         with self._lock:
             row = self._must_get(record_hash)
+            self._assert_not_destroyed(record_hash)
             late = row.late_submission == 1 if row.status == "submitted" else True
             return {
                 "original": _original_from_row(row),
                 "envelope": _envelope_of(row, late),
                 "receipt": json.loads(row.receipt) if row.receipt else None,
+                **({"escrow": json.loads(self.store.custody_envelope(record_hash)["envelope"])} if self.store.custody_envelope(record_hash) else {}),
                 "agent_key": {"key_id": self.signer.key_id, "alg": "Ed25519", "public_key": to_b64url(self.signer.public_key)},
             }
 
@@ -526,6 +564,8 @@ class LedgerClient:
         n = 0
         with self._lock:
             for row in self.store.all(self.agent_id):
+                if self.store.get_meta(f"destroyed:{row.record_hash}"):
+                    continue  # v0.1.9: lawfully deleted originals are gone
                 for suffix, obj in (("original", _original_from_row(row)), ("evidence", self.export_evidence(row.record_hash))):
                     p = os.path.join(directory, f"{row.record_hash}.{suffix}.json")
                     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -543,7 +583,8 @@ class LedgerClient:
             env = _envelope_of(row, row.late_submission == 1)
             p = receipt["payload"]
             leaf_input = {"spec": SPEC_ID, "log_id": p["log_id"], "seq": p["seq"], "received_at": p["received_at"],
-                          "record": env["record"], "submission_sig": env["signature"]}
+                          "record": env["record"], "submission_sig": env["signature"],
+                          **({"escrow_sha256": p["escrow_sha256"]} if p.get("escrow_sha256") else {})}
             out = self._transport.get(f"/v1/logs/{p['log_id']}/proof/inclusion?seq={p['seq']}")
             if out.kind != "ok":
                 raise ReceiptInvalidError(f"inclusion proof unavailable: {out.kind} {out.detail}", "proof_unavailable")
@@ -723,6 +764,13 @@ class LedgerClient:
                 rh = compute_record_hash(full, derive_salt(m))
             except CanonicalizationError as e:
                 raise RecordInputError(f"record cannot be canonicalized: {e}") from e
+            custody = None
+            if self._custody_keys is not None:
+                from .escrow_custody import escrow_sha256, seal_escrow_custody
+                env = seal_escrow_custody(self._custody_keys, tenant_id=self.tenant_id, agent_id=self.agent_id, record_hash=rh,
+                                          record=full, record_secret=m,
+                                          rng=self._hooks["custody_rng"]() if "custody_rng" in self._hooks else None)
+                custody = {"envelope": canonicalize_to_string(env), "escrow_sha256": escrow_sha256(env)}
             sub_sync, sub_late = build_submission(full, rh, False), build_submission(full, rh, True)
             sig_sync, sig_late = sign_object(self.signer, "submission", sub_sync), sign_object(self.signer, "submission", sub_late)
             try:
@@ -735,7 +783,7 @@ class LedgerClient:
                         "sig_late": json.dumps(sig_late, separators=(",", ":")),
                         "created_at": _iso(self._now()),
                     },
-                    prev, ZERO_HASH, meta_for(rh) if meta_for else None, self._hooks.get("before_commit"),
+                    prev, ZERO_HASH, meta_for(rh) if meta_for else None, self._hooks.get("before_commit"), custody,
                 )
             except ChainMovedError:
                 continue
@@ -814,7 +862,11 @@ class LedgerClient:
         return True
 
     def _send_row(self, row: StoredRecord, late: bool) -> _Send:
-        out = self._transport.post_record(_envelope_of(row, late))
+        custody = self.store.custody_envelope(row.record_hash)
+        env = _envelope_of(row, late)
+        if custody:
+            env = {**env, "escrow": json.loads(custody["envelope"]), "escrow_sha256": custody["escrow_sha256"]}
+        out = self._transport.post_record(env)
         if "after_send" in self._hooks:
             self._hooks["after_send"](row.record_hash)
         if out.kind == "ok":
@@ -851,6 +903,7 @@ class LedgerClient:
             receipt, was_late = verify_receipt_against(
                 body, variants, record_hash=row.record_hash, agent_id=self.agent_id,
                 signer_key_id=self.signer.key_id, ledger_key=self._ledger_keys.get,
+                escrow_sha256=custody["escrow_sha256"] if custody else None,
             )
         except ReceiptInvalidError as e:
             d = f"receipt_invalid:{e.code}"
@@ -927,6 +980,32 @@ def _envelope_of(row: StoredRecord, late: bool) -> dict:
 
 def _original_from_row(row: StoredRecord) -> dict:
     return {"spec": SPEC_ID, "type": "original", "record": json.loads(row.full_record), "salt": to_b64url(derive_salt(row.record_secret))}
+
+
+def _custody_keys_from(c: Mapping[str, str]) -> Dict[str, bytes]:
+    """v0.1.9 (E1): pins the custody keys (owner_public_key, operator_public_key, custodian_public_key; optional
+    custodian_backup_public_key, deployer_public_key, operator_key_id, custodian_key_id)."""
+    from .escrow import escrow_key_id, parse_escrow_public_key
+
+    def key(name: str, required: bool) -> Optional[bytes]:
+        v = c.get(name)
+        if v is None and not required:
+            return None
+        pk = parse_escrow_public_key(v)
+        if pk is None:
+            raise RecordInputError(f"custody.{name} must be a base64url X25519 public key (32 bytes)")
+        return pk
+
+    out = {"owner": key("owner_public_key", True), "operator": key("operator_public_key", True), "custodian": key("custodian_public_key", True)}
+    for n, k in (("custodian_backup", "custodian_backup_public_key"), ("deployer", "deployer_public_key")):
+        v = key(k, False)
+        if v is not None:
+            out[n] = v
+    if c.get("operator_key_id") and escrow_key_id(out["operator"]) != c["operator_key_id"]:
+        raise RecordInputError("custody.operator_public_key does not match custody.operator_key_id")
+    if c.get("custodian_key_id") and escrow_key_id(out["custodian"]) != c["custodian_key_id"]:
+        raise RecordInputError("custody.custodian_public_key does not match custody.custodian_key_id")
+    return out
 
 
 __all__ = ["LedgerClient", "RecordHandle", "FlushReport", "DEFAULT_FAIL_POLICY", "SDK_VERSION", "effective_fail_policy"]

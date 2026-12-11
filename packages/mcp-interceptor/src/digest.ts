@@ -6,6 +6,14 @@ import { contentHash } from '@adr-ledger/sdk';
 /** MCP `_meta` key carrying a caller-chosen trace id (e.g. the model's tool_use id) end to end. */
 export const TRACE_META_KEY = 'dev.adr-ledger/trace_id';
 
+/**
+ * E2: MCP `_meta` key carrying the raw user input that led to this tool call (optional). The interceptor passes it to
+ * its LedgerClient as the intent's `input_summary` — the SDK rule applies unchanged: always hashed into
+ * input_summary_hash; kept under ext.input_summary of the full record (and so inside the adr-escrow/3 original) only
+ * while the client's includeRawInput is true (default). A never receives it in clear.
+ */
+export const INPUT_SUMMARY_META_KEY = 'dev.adr-ledger/input_summary';
+
 export type McpOutcome =
   | { kind: 'result'; result: { content?: unknown; structuredContent?: unknown; isError?: boolean; [k: string]: unknown } }
   | { kind: 'error'; error: { code: number; message: string; data?: unknown } };

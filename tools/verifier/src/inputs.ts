@@ -20,6 +20,9 @@ export function classify(json: unknown): InputKind {
   if (isObj(json.payload) && json.payload.type === 'certificate' && 'signature' in json) return 'certificate';
   if (json.format === 'adrl-mirror/1') return 'mirror';
   if (json.type === 'escrow' && 'ct' in json) return 'escrow';
+  // v0.1.10：釋出包、託管取回回應（{envelope:{type:"escrow",…}}）同屬託管輸入，須以私鑰解密
+  if (json.type === 'escrow_release_package') return 'escrow';
+  if (isObj(json.envelope) && json.envelope.type === 'escrow' && 'ct' in json.envelope) return 'escrow';
   if ('entry' in json && 'inclusion' in json && 'sth' in json) return 'bundle';
   if (typeof json.phase === 'string' && 'schema_version' in json) return 'record';
   return 'unknown';

@@ -28,6 +28,7 @@ export {
   LedgerRejectedError,
   ReceiptInvalidError,
   ActionNotConfirmedError,
+  CustodyRequestError,
 } from './errors.js';
 export { verifyReceiptAgainst } from './receipt.js';
 export { assembleFullRecord, buildSubmission, plaintextFields } from './record.js';

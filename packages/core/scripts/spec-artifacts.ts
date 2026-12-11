@@ -8,6 +8,7 @@ import {
   envelopeSchema,
   currentPhaseSchema,
   currentEnvelopeSchema,
+  custodyEnvelopeSchema,
   canonicalizeToString,
   computeRecordHash,
   fromHex,
@@ -271,6 +272,8 @@ export async function buildArtifacts(): Promise<Record<string, string>> {
   // 官網 /spec/0.1.6/ 提供下載。
   for (const p of PHASES) files[`schemas/0.1.6/record.${p}.schema.json`] = json(withReconcileTag(p, currentPhaseSchema(p)));
   files['schemas/0.1.6/envelope.schema.json'] = json(currentEnvelopeSchema);
+  // v0.1.9（E1）：送件信封另可帶 escrow／escrow_sha256；紀錄 schema 不變，只另立信封 schema。
+  files['schemas/0.1.9/envelope.schema.json'] = json(custodyEnvelopeSchema);
   files['test-vectors/canonicalization.json'] = json(canonicalizationVectors());
   files['test-vectors/record-hash.json'] = json(recordHashVectors());
   files['test-vectors/record-secret.json'] = json(recordSecretVectors());

@@ -896,7 +896,7 @@ export async function verifyFiles(input: VerifyFilesInput, opts: VerifyOptions =
       originals.push(o);
     } else if (k === 'certificate') certificates.push(f);
     else if (k === 'mirror') mirror.push(f);
-    else if (k === 'escrow') ignored.push({ name: f.name, reason: '託管信封：須以收件人私鑰解密後才是原文包（CLI --escrow／--escrow-key；網頁「解密託管」）' });
+    else if (k === 'escrow') ignored.push({ name: f.name, reason: '託管信封或釋出包：須以私鑰解密後才是原文包（CLI --escrow／--escrow-key；網頁「解密託管」）' });
     else if (isObj(f.json) && parseSchemaId(f.json.$id)) ignored.push({ name: f.name, reason: SCHEMA_FILE_NOTE(parseSchemaId(f.json.$id)!.legacy) });
     else if (f.duplicateKeys?.length) ignored.push({ name: f.name, reason: `無法辨識；且${DUPLICATE_KEY_PROBLEM(f.duplicateKeys)}` });
     else ignored.push({ name: f.name, reason: '無法辨識（不是證明包、原文包、完整紀錄、證明書或公開鏡像檔）' });

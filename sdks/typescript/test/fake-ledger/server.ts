@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import {
   canonicalize,
+  checkEscrowCustodyEnvelopeShape,
+  escrowSha256,
   consistencyProof,
   fromB64url,
   inclusionProof,
@@ -44,7 +46,9 @@ export type FaultKind =
   | 'commit_then_reset'
   | 'tamper_receipt_sig'
   | 'wrong_leaf'
-  | 'foreign_key';
+  | 'foreign_key'
+  // v0.1.9 (E1): accepts the escrow but signs a receipt / leaf WITHOUT escrow_sha256 (ADR Ledger not committing to the ciphertext)
+  | 'drop_escrow_commit';
 
 interface Tenant {
   tenant_id: string;
@@ -84,6 +88,8 @@ export class FakeLedger {
   private logs = new Map<string, Log>();
   private faults: Array<{ kind: FaultKind; remaining: number }> = [];
   private postCount = 0;
+  /** v0.1.9 (E1): when true, a submission without the escrow pair → 422 escrow_required (control: POST /escrow-required). */
+  escrowRequired = false;
   private api: Server;
   private control: Server;
   private sockets = new Set<Socket>();
@@ -206,7 +212,12 @@ export class FakeLedger {
         this.inject(json.kind, json.count ?? 1);
         return send(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && url.pathname === '/escrow-required') {
+        this.escrowRequired = !!json.on;
+        return send(res, 200, { ok: true });
+      }
       if (req.method === 'POST' && url.pathname === '/clear') {
+        this.escrowRequired = false;
         this.clearFaults();
         return send(res, 200, { ok: true });
       }
@@ -452,6 +463,18 @@ export class FakeLedger {
     } catch {
       return send(res, 422, { error: 'schema_invalid', details: 'json' });
     }
+    // v0.1.9 (E1): optional escrow + escrow_sha256 pair (spec 02 §3 step 8b) — stripped before the frozen envelope schema
+    let escrowSha: string | undefined;
+    const dropEscrowCommit = fault === 'drop_escrow_commit';
+    if (env && typeof env === 'object' && ('escrow' in env || 'escrow_sha256' in env)) {
+      const { escrow, escrow_sha256, ...rest } = env;
+      if (escrow === undefined || escrow_sha256 === undefined) return send(res, 422, { error: 'schema_invalid', details: 'escrow pair' });
+      if (checkEscrowCustodyEnvelopeShape(escrow).length) return send(res, 422, { error: 'schema_invalid', details: checkEscrowCustodyEnvelopeShape(escrow) });
+      if (escrowSha256(escrow) !== escrow_sha256) return send(res, 422, { error: 'escrow_hash_mismatch' });
+      if (escrow.record_hash !== rest.record?.record_hash || escrow.agent_id !== rest.record?.agent_id || escrow.tenant_id !== rest.record?.tenant_id) return send(res, 422, { error: 'escrow_mismatch' });
+      escrowSha = dropEscrowCommit ? undefined : escrow_sha256;
+      env = rest;
+    } else if (this.escrowRequired) return send(res, 422, { error: 'escrow_required' });
     // §3 #2 schema
     if (!this.validateEnvelope(env)) return send(res, 422, { error: 'schema_invalid', details: this.validateEnvelope.errors });
     const rec = env.record;
@@ -492,7 +515,7 @@ export class FakeLedger {
     }
     const fork = log.entries.some((e) => e.record.agent_id === rec.agent_id && e.record.prev_hash === rec.prev_hash);
     const seq = log.entries.length;
-    const entry: LogEntry = { spec: SPEC_ID, log_id: tenant.log_id, seq, received_at: new Date().toISOString(), record: rec, submission_sig: env.signature };
+    const entry: LogEntry = { spec: SPEC_ID, log_id: tenant.log_id, seq, received_at: new Date().toISOString(), record: rec, submission_sig: env.signature, ...(escrowSha ? { escrow_sha256: escrowSha } : {}) };
     const leaf = leafHash(canonicalize(entry));
     const payload: Receipt['payload'] = {
       spec: SPEC_ID,
@@ -508,6 +531,7 @@ export class FakeLedger {
       mmd_seconds: 10,
       chain: { prev, fork },
       mirrors: [],
+      ...(escrowSha ? { escrow_sha256: escrowSha } : {}),
     };
     const receipt: Receipt = { payload, signature: (await signObject(this.aSigner, 'receipt', payload)) as Receipt['signature'] };
     log.entries.push(entry);

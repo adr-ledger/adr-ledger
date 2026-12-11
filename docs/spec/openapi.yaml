@@ -14,6 +14,14 @@ info:
     v0.1.2 (2026-12-08): POST /v1/records step 8a → 422 party_tag_mismatch when vendor_id / deployer_id do not match the
     registration (spec 02 §3); console co_client visibility follows the agent's serves_party_id (spec 05 §1); ADR Ledger outage records are
     signed with recorded_at / late_registered (spec 05 §3); escrow access events are written to the custody chain (spec 06-escrow §5).
+    v0.1.9 (E1 原文強制加密託管, 2026-12-11) ADDED: POST /v1/records body members escrow (adr-escrow/3) + escrow_sha256 (step 8b;
+    422 escrow_required / escrow_hash_mismatch / escrow_mismatch / escrow_layer_key_unknown); receipt and log entry member
+    escrow_sha256 (present only with an escrow); /v1/escrow/sealed/*, /v1/escrow/sealed-mode, /v1/public/escrow-*,
+    /v1/admin/escrow/*, /v1/admin/tenants/{tenant_id}/escrow-mode, /v1/console/tenants/{tenant_id}/production-requests*.
+    GET /v1/tenant adds escrow_custody. Existing paths and fields do not change (spec 06-escrow §7).
+    v0.1.10 (E2, 2026-12-11) ADDED: POST /v1/console/tenants/{tenant_id}/disputes/{notice_id}/closure (spec 05 §8; notices gain
+    closure / hold / released); GET /v1/escrow/sealed/{record_hash} gains storage and received_wraps and may answer 410 / 500 / 503
+    (ciphertext tiering to write-once object storage, spec 06-escrow §7.10). Existing paths and fields do not change.
 servers:
   - url: http://localhost:8787
 security:
@@ -78,7 +86,35 @@ components:
                 prev: { enum: [genesis, found, foreign, not_yet_seen] }
                 fork: { type: boolean }
             mirrors: { type: array, items: { type: string } }
+            escrow_sha256: { $ref: '#/components/schemas/Hex64', x-site-hidden: true, description: 'v0.1.9: SHA-256(JCS(escrow envelope)) accepted in the same request; present only then (also in the log entry / Merkle leaf)' }
         signature: { $ref: '#/components/schemas/Signature' }
+    EscrowCustodyEnvelope:
+      description: 'v0.1.9 adr-escrow/3 (spec 06-escrow §7): content AES-256-GCM under a per-record key ck; wraps of ck: owner (HPKE), release = HPKE(operator layer, HPKE(custodian layer, ck)), optional release_backup, deployer.'
+      type: object
+      additionalProperties: false
+      required: [spec, type, escrow_format, suite, tenant_id, agent_id, record_hash, nonce, ct, wraps]
+      properties:
+        spec: { const: adr-ledger/0.1 }
+        type: { const: escrow }
+        escrow_format: { const: adr-escrow/3 }
+        suite: { const: aes-256-gcm+hpke-base/x25519-hkdf-sha256/hkdf-sha256/aes-128-gcm }
+        tenant_id: { type: string }
+        agent_id: { type: string }
+        record_hash: { $ref: '#/components/schemas/Hex64' }
+        nonce: { type: string, description: base64url 12 bytes }
+        ct: { type: string, description: 'base64url; (len - 16) % 4096 == 0' }
+        wraps:
+          type: array
+          items:
+            type: object
+            required: [holder, enc, ct]
+            properties:
+              holder: { enum: [owner, release, release_backup, deployer] }
+              key_id: { $ref: '#/components/schemas/Hex64' }
+              operator_key_id: { $ref: '#/components/schemas/Hex64' }
+              custodian_key_id: { $ref: '#/components/schemas/Hex64' }
+              enc: { type: string }
+              ct: { type: string }
     Sth:
       type: object
       required: [payload, signature]
@@ -185,6 +221,12 @@ components:
               delivery: { enum: [console, manual_required] }
               acknowledged_at: { type: [string, 'null'] }
               ack_custody_seq: { type: [integer, 'null'] }
+        closure:
+          x-site-hidden: true
+          description: 'v0.1.10 (spec 05 §8): null, or {resolved_on, basis, document_sha256, registered_by, registered_at, custody_seq, hold_until}'
+          type: [object, 'null']
+        hold: { x-site-hidden: true, enum: [in_force, released], description: 'v0.1.10: released once hold_until has passed' }
+        released: { x-site-hidden: true, type: [object, 'null'], description: 'v0.1.10: {released_at, custody_seq} of dispute_hold_released' }
   parameters:
     TenantId: { name: tenant_id, in: path, required: true, schema: { type: string } }
     AgentId: { name: agent_id, in: path, required: true, schema: { type: string } }
@@ -243,14 +285,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/Envelope' }
+            schema:
+              description: 'Envelope (schemas/envelope.schema.json) plus, v0.1.9, the optional pair escrow + escrow_sha256 (schemas/0.1.9/envelope.schema.json); both or neither'
+              allOf:
+                - { $ref: '#/components/schemas/Envelope' }
       responses:
         '201': { description: 'accepted, new leaf. v0.1.4: when the party was inferred from the agent registration, party_inferred ("agent_registration") and inferred_party {field, party_id, label} sit next to the receipt (the signed receipt itself is unchanged)', content: { application/json: { schema: { type: object, properties: { receipt: { $ref: '#/components/schemas/Receipt' }, party_inferred: { type: string, enum: [agent_registration] }, inferred_party: { type: object, properties: { field: { type: string, enum: [vendor_id, deployer_id] }, party_id: { type: string }, label: { type: string } } } } } } } }
         '200': { description: idempotent replay, original receipt returned unchanged }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: tenant_mismatch / unknown_agent / unknown_key / key_revoked }
         '409': { description: record_hash_conflict }
-        '422': { description: 'schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
+        '422': { description: 'v0.1.9 step 8b: escrow_required (service ADRL_ESCROW_CUSTODY=required, tenant not hash_only, no escrow) / escrow_hash_mismatch / escrow_mismatch (header of another record) / escrow_layer_key_unknown (release wrap not sealed to a current operator / custodian layer key); schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])', x-site-description: 'schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
         '503': { description: unavailable (retry with the same envelope) }
   /v1/records/{record_hash}:
     get:
@@ -489,6 +534,44 @@ paths:
       responses:
         '200': { description: '{items: [{meta, envelope}]}' }
         '404': { description: not_found (also returned when the caller has no access) }
+  /v1/escrow/sealed/{record_hash}:
+    get:
+      x-site-hidden: 'E1：官網與條款改寫前不在官網開發者文件公開'
+      summary: 'Owner download of an adr-escrow/3 envelope (content + wraps ADR Ledger still holds) of the caller tenant; custody event escrow_downloaded first. destruction: null or {destroyed_at, basis, backup_expires_at, complete}'
+      parameters:
+        - { name: record_hash, in: path, required: true, schema: { $ref: '#/components/schemas/Hex64' } }
+      responses:
+        '200': { description: '{envelope, escrow_sha256, seq, destruction}. v0.1.10 ADDED: storage (database | object_storage, spec 06-escrow §7.10); received_wraps (present only when the current wraps differ from those received, e.g. after a custodian handover: {...envelope, wraps: received_wraps} re-hashes to escrow_sha256)' }
+        '404': { description: not_found }
+        '410': { description: 'v0.1.10 content_expired: the ten-year retention partition holding the ciphertext was deleted' }
+        '500': { description: 'v0.1.10 content_corrupt: the object-storage copy does not match its registered SHA-256 or the receipt commitment (no data returned, no download event)' }
+        '503': { description: 'v0.1.10 content_unavailable: object storage unreachable (retry)' }
+  /v1/escrow/sealed/deletions:
+    post:
+      x-site-hidden: 'E1：官網與條款改寫前不在官網開發者文件公開'
+      summary: 'Lawful deletion registration + crypto-erase: ADR Ledger deletes every wrap it holds for the records (content stays write-once, unopenable); refused 409 legal_hold under a dispute preservation notice; completes after backup expiry'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [record_hashes, basis]
+              properties:
+                record_hashes: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/Hex64' } }
+                basis: { enum: [data_subject_request, retention_expiry, contract_end, other] }
+                requested_by: { type: string }
+      responses:
+        '201': { description: '{destroyed[], already[], destroyed_at, backup_expires_at, custody_seq}' }
+        '200': { description: all already destroyed }
+        '404': { description: not_found }
+        '409': { description: legal_hold }
+  /v1/escrow/sealed-mode:
+    get:
+      x-site-hidden: 'E1：官網與條款改寫前不在官網開發者文件公開'
+      summary: 'Escrow mode of the caller tenant: required (default) or hash_only (只存指紋; set by the operator under a written contract), with history'
+      responses:
+        '200': { description: '{mode, history[]}' }
   /v1/admin/tenants:
     post:
       security: [{ adminToken: [] }]

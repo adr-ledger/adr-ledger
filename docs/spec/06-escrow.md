@@ -76,7 +76,7 @@ HPKE（RFC 9180）base mode、single-shot：
 **撤銷後 ADR Ledger 的行為**
 - 封在被撤銷金鑰的**新**上傳一律 422 `escrow_key_revoked`，`details: {recipient_key_id, revoked_at, reason}`；拒收亦記存取事件（`upload` / `key_revoked`）。
 - 撤銷前已存之密文照存、持有人照樣可下載（ADR Ledger 只增不刪；外洩情形下這些密文本來就可能被解，刪除也無法回收已流出的副本）。撤銷前已存之信封**逐位元相同的重送**仍回 200（SDK 可能遺失第一次回應；冪等優先）。
-- 撤銷與上傳以同一把租戶＋金鑰之交易級 advisory lock 串行：撤銷提交後不會再有任何封在該鑰的上傳被收（服務端以並行上傳＋撤銷注入測試驗證）。
+- 撤銷與上傳以同一把租戶＋金鑰之交易級 advisory lock 串行：撤銷提交後不會再有任何封在該鑰的上傳被收（測試 （服務端實作，未開源） 以並行上傳＋撤銷注入驗證）。
 
 **SDK 對撤銷的處理**（TS／Python 相同；sdks/README.md §10）
 - 得知撤銷的兩個管道：上傳時收到 422 `escrow_key_revoked`；或每次啟動後第一輪向 `GET /v1/escrow/keys` 查詢（只用來得知撤銷，**不**用來決定加密對象，§4 釘選原則不變）。得知後寫入本地原文庫 meta `escrow_revoked_key:<key_id>`（兩語言同格式），並發一次高嚴重度事件 `escrow_key_revoked`。
@@ -105,3 +105,148 @@ HPKE（RFC 9180）base mode、single-shot：
 - 上傳只在該筆雜湊已被 ADR Ledger 收件後進行（降低「有託管無雜湊」雜訊）；`file` 模式（直送部署者）不等 ADR Ledger。
 - 未託管清單：`escrowPending()`／`escrow_pending()`，`waiting_for ∈ {seal, record_submission, upload, file}`，附 `attempts`、`last_error`。
 - v0.1.4：SDK 一律封 `adr-escrow/2`（§2.1）；收件人金鑰撤銷之處理見 §4.1。
+
+## 7. 原文強制加密託管 `adr-escrow/3`（v0.1.9 增補，E1 過渡期版，2026-12-11；只新增）
+
+> **狀態：尚未在 ADR Ledger 正式服務啟用（服務端預設關閉）。** 本節公開供檢視；正式啟用時另行公告。
+
+> 依據：研究報告 `2026-12-11-escrow-custody/report.md` §2、§4、§6、§7、§8（第 1 期「密封保管」範圍）＋使用者 12-11 決定（以本節為準）。
+> 本節**只新增**：`adr-escrow/1`、`/2`、`POST /v1/escrow`（背景上傳、不阻擋送件）的格式與語意不變，舊密文照舊可開。
+> **啟用前提（必讀）**：正式對客戶啟用強制託管前，官網「ADR Ledger 只收指紋、看不到內容」的說法與條款必須先調整為「過渡期 ADR Ledger 技術上可在兩人核准下開啟原文，且每次開啟都公開記錄」。程式以兩道閘門擋：服務正式模式 `ADRL_ESCROW_CUSTODY=required` 而未設 `ADRL_ESCROW_DISCLOSURE_PUBLISHED` 即拒啟；部署前 `infra:preflight` 之 `escrow_disclosure` 檢查不過即不得部署（§7.9）。
+
+### 7.1 做法一覽
+
+| 項目 | 規則 |
+|---|---|
+| 送件 | 送件信封另帶 `escrow`（`/3` 信封）與 `escrow_sha256`＝SHA-256(JCS(escrow))；**同一請求送達、同一交易寫入，缺一拒收**（02 §3 第 8b 項） |
+| 收據與日誌項目 | 有託管者，日誌項目（Merkle 葉）與收據 payload 另帶 `escrow_sha256`（03 §2、§3）；ADR Ledger 對密文的承諾因此同時在 ADR Ledger 簽章之收據與已錨定之樹內 |
+| ADR Ledger 看得到什麼 | 只有密文、包裝與金鑰代號；內容金鑰 `ck` 的每一份包裝 ADR Ledger 都打不開（ADR Ledger 層解開後仍是保管方層密文） |
+| 「只存指紋」限縮方案 | 租戶層級設定 `hash_only`，**預設關閉**，只能由管理端（營運者）依企業書面契約設定（`POST /v1/admin/tenants/{id}/escrow-mode`，需 `reason`、`contract_ref`；保管鏈事件 `escrow_mode_changed` 只記雜湊）；證明書逐筆標「原文未託管」 |
+| 釋出觸發 | 只有**法院**、**仲裁**、**雙方同意**三種；**不做**契約預設釋出（T4）。授權文件格式見 §7.5 |
+| 雙層包裝 | 每筆 `ck` 先以保管方層金鑰包裝、再以 ADR Ledger 層金鑰包裝；另包代理商自鑰一份（自己可讀回）。不採 Shamir 分持 |
+| 過渡期保管方 | 保管方層也由 ADR Ledger 自管，但金鑰在**獨立 GCP 專案**、ADR 服務帳號**無**解包裝權限、每次解包裝須**兩人核准**（§7.6） |
+| 公開透明 | 每次解包裝**之前**，釋出事件必須先寫入公開釋出鏈並取得 ADR Ledger 簽章之事件（收據）；兩層各自驗證，未記錄不能解（程式強制，§7.6） |
+| 刪除 | 合法刪除登記＝刪 ADR Ledger 持有之該筆全部包裝＋代理商刪本地；密文留在不可改寫儲存但不可回復；備份屆期才宣告完成（§7.7） |
+| 不做 | 前一稿之保管抽查（`adr-por/1`）、原文庫類別偵測、`escrow_only`、`store_class`、契約預設釋出 T4 |
+
+### 7.2 信封
+
+```json
+{
+  "spec": "adr-ledger/0.1", "type": "escrow", "escrow_format": "adr-escrow/3",
+  "suite": "aes-256-gcm+hpke-base/x25519-hkdf-sha256/hkdf-sha256/aes-128-gcm",
+  "tenant_id": "tn_…", "agent_id": "ag_…", "record_hash": "<hex64>",
+  "nonce": "<base64url 12 bytes>", "ct": "<base64url，長度−16 為 4096 之倍數>",
+  "wraps": [
+    { "holder": "owner", "key_id": "<hex64>", "enc": "<32 bytes>", "ct": "<48 bytes>" },
+    { "holder": "release", "operator_key_id": "<hex64>", "custodian_key_id": "<hex64>", "enc": "<32 bytes>", "ct": "<96 bytes>" }
+  ]
+}
+```
+
+| 層 | 定義 |
+|---|---|
+| 內容層 | `ck`＝每筆 32 bytes 隨機；`ct = AES-256-GCM(ck, nonce, AAD, pad4096(JCS({record, record_hash, record_secret})))`；`AAD = "adr-ledger/0.1/escrow\n" ‖ JCS(content_header)`，`content_header`＝前 7 欄（`spec`…`record_hash`）。填充同 §2.1 |
+| 包裝 AAD | `"adr-ledger/0.1/escrow-wrap\n" ‖ JCS({…content_header, wrap: {holder, 各金鑰代號}})`：包裝綁定該筆與其收件金鑰；搬到別筆即解不開 |
+| `owner`（必有） | HPKE（§2 套件）封 `ck` 給代理商自鑰，info `adr-ledger/escrow/3/owner` |
+| `release`（必有） | 內層 `inner = HPKE(保管方層公鑰, ck)`（info `…/custodian`，80 bytes＝enc‖ct）；外層 `HPKE(ADR Ledger 層公鑰, inner)`（info `…/operator`） |
+| `release_backup`（選用） | 同 `release`，以備援保管方層公鑰為內層（預留第二家保管方） |
+| `deployer`（選用） | 三方模式部署者公鑰，info `…/deployer` |
+| 順序與白名單 | `wraps` 依 owner、release、release_backup、deployer 排序；多一欄、缺 owner／release、長度不對 → 422 `schema_invalid`（`problems[]`），core `checkEscrowCustodyEnvelopeShape` |
+| 金鑰代號 | 同 §4 `escrowKeyId`（任何人可由公鑰自算） |
+
+內容層不綁收件人清單，所以換保管方、輪替金鑰只需新增包裝，不必動不可改寫儲存中的密文；只有知道 `ck` 的人能新增包裝，ADR Ledger 無法把自己加成收件人。實作：core `sealEscrowCustody`、`openEscrowCustodyWithKey`、`unwrapOperatorLayer`、`unwrapCustodianLayer`、`sealForRequester`／`openForRequester`、`buildReleaseWrap`、`escrowSha256`；Python `adr_ledger.escrow_custody`。跨語言向量 `sdks/testdata/escrow-custody.json`（逐位元相同；core 與 Python 測試皆重建）。
+
+### 7.3 收件（ADR Ledger 端）
+
+1. 收件第 8b 項（02 §3）：無 `escrow` 且服務 `required`、租戶非 `hash_only` → 422 `escrow_required`；`escrow`／`escrow_sha256` 只來一個 → 422 `schema_invalid`；形狀不符 → 422 `schema_invalid`；雜湊不符 → 422 `escrow_hash_mismatch`；header 之 `tenant_id`／`agent_id`／`record_hash` 與紀錄不同 → 422 `escrow_mismatch`；`release*` 包裝之 ADR Ledger 層／保管方層金鑰代號不是**現行登記**者 → 422 `escrow_layer_key_unknown`。
+2. 通過者與日誌項目**同一交易**寫入 `escrow.sealed`（內容層，只增、不可改刪）與 `escrow.sealed_wraps`（包裝；只能在有刪除登記後刪除，觸發器強制）；交易回滾則兩者皆無。
+3. 重送：同一紀錄＋同一簽章＋同一 `escrow_sha256` → 200 原收據；同一紀錄配不同密文（或有／無託管不同）→ 409。
+4. ADR Ledger 層／保管方層公鑰之登記與退役為公開事件（§7.6），`GET /v1/public/escrow-layer-keys` 供 SDK 比對（SDK 仍釘選自己的設定）。
+5. 代理商以 `GET /v1/escrow/sealed/{record_hash}` 取回自己那筆（內容＋ADR Ledger 仍持有之包裝），以自鑰開啟；先寫保管鏈 `escrow_downloaded` 再回傳。
+6. （v0.1.10 增補）回應另帶 `storage`（`database`／`object_storage`，§7.10）；現行包裝與收件時不同者（例：保管方移交後 `version+1`）另帶 `received_wraps`（收件時之 version 1 包裝，依 owner、release、release_backup、deployer 排序）：`SHA-256(JCS({…envelope, wraps: received_wraps}))` 必等於 `escrow_sha256`，任何人可重算與收據比對。取不到內容者不寫 `escrow_downloaded`：410 `content_expired`、500 `content_corrupt`、503 `content_unavailable`。
+
+### 7.4 SDK（sdks/README.md §12）
+
+`custody` 選項（TS `{ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId?}`；Python 同名 snake_case）：每筆紀錄在寫入本地原文庫的同一 SQLite 交易內封裝 `/3`（新增表 `custody_envelopes`，原文庫格式字串不變），隨送件同一請求送出，重試永遠送同一份位元組；收據未承諾 `escrow_sha256` → `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 不可用時之 fail-closed／fail-open 規則不變（付款、刪除照樣擋下；佇列中之紀錄連同密文稍後補送）。`includeRawInput`／`include_raw_input` 新增、**預設 true**：使用者輸入原文存入完整紀錄 `ext.input_summary`（雜湊欄位，隨原文託管；ADR Ledger 收不到明文）。`destroyOriginals`／`destroy_originals`：先請 ADR Ledger 刪包裝（保全中 409 `legal_hold`），成功後覆寫本地原文與 m，指紋與收據保留。
+
+#### 7.4.1 第二寫入路徑（MCP 攔截器；v0.1.10 增補）
+
+攔截器以自己的 LedgerClient 送件，`custody`／`includeRawInput` 之設定名稱、檢查與 `/3` 格式與 §7.4 相同（proxy 設定檔 `ledger.custody`、`ledger.includeRawInput`，欄位不在白名單或金鑰不符即拒啟）。呼叫端得以 MCP `_meta["dev.adr-ledger/input_summary"]`（或 `CallInfo.input_summary`）帶使用者輸入原文，攔截器當作 intent 之 `input_summary` 交 SDK 處理（規則同 SDK：一律入 `input_summary_hash`，`includeRawInput` 為 true 時原文入 `ext.input_summary` 隨託管加密）。託管相關 422（`escrow_required`、`escrow_hash_mismatch`、`escrow_mismatch`、`escrow_layer_key_unknown`、`schema_invalid`）時：付款、刪除與無法分類之工具 fail-closed（JSON-RPC `-32050`，`data.ledger_error`）；其他工具照常執行，但該筆標 `rejected` 並發出 `record_error`，**不視為已記錄**；啟動時設定紀錄即被拒（例：未設 `custody` 而服務 `required`）立即發出 `record_error`。對帳（03 reconcile、`reconcileStores`）不受影響。
+
+### 7.5 釋出授權書 `adr-release-authorization/1`
+
+```json
+{ "document": { "format": "adr-release-authorization/1", "trigger": "court | arbitration | mutual_consent", "region": "tw",
+                "case_ref": "…（不公開）", "source_document_sha256": "<裁定／判斷／同意書之雜湊>",
+                "records": [{ "tenant_id": "tn_…", "record_hash": "<hex64>" }],
+                "requester_public_key": "<base64url X25519 一次性金鑰>", "issued_at": "…" },
+  "signatures": [{ "role": "notary | party", "cert_chain_pem": ["葉憑證", "中繼…"], "alg": "RSA-PKCS1-SHA256 | ECDSA-SHA256", "value": "<base64url>" }] }
+```
+
+- 簽章輸入 `"adr-ledger/0.1/release_authorization\n" ‖ JCS(document)`；憑證鏈須接到**釘選之根憑證**（正式：許可憑證機構根憑證，`ADRL_ESCROW_AUTH_ROOTS_FILE`；測試：測試時臨時產生之 TEST 根，不入版控）、效期內、中繼為 CA。
+- 法院、仲裁：至少一個 `notary`（公證人認證後以許可憑證簽章，報告 §3.3）；雙方同意：兩個不同主體之 `party`，或一個 `notary`。
+- `records` 1–50 筆、不得重複；`authorization_sha256`＝SHA-256(JCS(整份))，公開事件只記此雜湊。
+- 介面 `AuthorizationVerifier`（（服務端實作，未開源）），預設 `PinnedRootAuthorizationVerifier`；CRL／OCSP、司法院文件驗章等日後換實作不改格式。
+
+### 7.6 釋出流程、兩人核准與公開釋出鏈
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 步驟 1 | 營運者 | `POST /v1/admin/escrow/releases {authorization}`：驗授權書、確認每筆有託管且未銷毀；各租戶保管鏈記 `escrow_release_requested`；回傳 `core`＝`{release_id, kind:"release", trigger, authorization_sha256, record_hashes, target_key_id}` |
+| 步驟 2 | 兩位核准人（各持自己的 Ed25519 鑰，`POST /v1/admin/escrow/approvers` 登記為公開事件） | 各以 `signing_input("escrow_release_approval", core)` 簽章後送 `…/approvals`；同一人兩次只算一次 |
+| 步驟 3 | 營運者 | `…/log`：至少兩位不同核准人 → 在**公開釋出鏈**寫 `escrow_release_logged`（`body = {core, approvers[], region}`），ADR Ledger 簽章之保管事件即收據 |
+| 步驟 4 | ADR Ledger 層（release runner） | 驗「票」（`ReleaseTicket`＝core＋公開事件＋核准）：事件在本區公開釋出鏈、ADR Ledger 簽章與雜湊正確、內容等於 core、核准數 ≥2 且為事件所列之不同核准人；通過才以 ADR Ledger 層私鑰解外層 → 80 bytes 保管方層密文 |
+| 步驟 5 | 保管方層 | **自己**再驗同一張票（自己釘選之 ADR Ledger 公鑰與核准人公鑰；可選 `confirmPublished` 向公開端點確認事件已可見），解內層得 `ck`，立即以申請人一次性公鑰重封（AAD 綁 `release_id`），`ck` 歸零 |
+| 步驟 6 | ADR Ledger | 各租戶保管鏈記 `escrow_released`（含公開事件之 seq／雜湊），交付釋出包 `{items[{record_hash, escrow_sha256, content, rewrap}]}`；申請人以一次性私鑰開 `ck`、解內容、重算指紋比對 |
+
+- **公開釋出鏈**：每區一條系統保管鏈，`log_id = escrowReleaseLogId(region)`（`lg_`＋SHA-256("adr-ledger/escrow-release-log/<region>") 前 16 個 base32 字元），掛在一筆 `status = frozen`、不收紀錄的 `ledger.logs` 列上；與租戶保管鏈同一格式、同一 ADR Ledger 簽章、同樣以 `custody_head` 葉錨定（05-anchoring §2.2）。`GET /v1/public/escrow-releases`（免驗證）與公開鏡像 `regions/<r>/escrow-releases.json`（錨定服務每次區域 tick 寫入）提供全部事件：`escrow_layer_key_registered`／`_retired`、`escrow_release_approver_registered`、`escrow_release_logged`、`escrow_custodian_handover_logged`。**只含** record_hash（加鹽雜湊）、授權書雜湊、核准人代碼、時間；不含內容、租戶代碼、案號。
+- **程式強制「先記錄才可解」**：ADR Ledger 層與保管方層的實作（`GatedOperatorLayer`、`GatedCustodianLayer`）都只接受通過 `verifyTicket` 的票，票的必要條件就是公開釋出鏈上的 ADR Ledger 簽章事件；服務端 `ticket()` 在事件寫入前直接 409 `not_logged`。
+- **兩人核准（過渡期保管方層）＝ GCP Privileged Access Manager（PAM）**：保管方層 X25519 私鑰只以**獨立專案**之 HSM 對稱金鑰加密後的密文存在；平時沒有任何主體有解密權。每次需要時，一人在 PAM 申請、**另一人核准**（PAM 不允許核准自己的申請），授權限時 1 小時、只授該把金鑰之 `cryptoKeyDecrypter`；ADR 專案之 VM 與 release runner 服務帳號另以 IAM deny policy 明文拒絕；KMS 資料存取稽核全開（（服務端實作，未開源））。選 PAM 的理由：(1) 不改資料格式（「兩把各由一人持有之金鑰串接」需多一層包裝、改 `/3`）；(2) 申請、核准、理由、時限全進 Cloud Audit Logs，可對外說明；(3) Access Approval 只管 Google 員工對客戶資料之存取，不適用客戶自己人員；(4) Cloud KMS 沒有 X25519／ECDH，私鑰必須以密文保存、用時在 release runner 記憶體解出——PAM 把「用時」限縮為兩人同意的那一小時。程式端另有第二道兩人閘門（兩位核准人 Ed25519 簽章）。殘餘風險（誠實揭露）：過渡期兩層都在 ADR 的組織內，兩位內部人共謀＋偽造公開事件以外之流程仍可開啟；每次開啟必留公開事件與 KMS 稽核紀錄。
+- **介面抽象**：`OperatorLayer`／`CustodianLayer`／`SecretKeySource`（`StaticSecretKeySource` 開發用、`KmsSealedSecretKeySource`＋`GcpKmsDecryptClient` 正式用）。日後外部保管方（報告首選 Fortanix DSM＋Escrow4all）直接實作 `CustodianLayer`（其 HSM 內 AgreeKey＋quorum 核准），**資料格式不變**。
+
+### 7.7 刪除登記＋加密銷毀；爭議保全；限期提出請求
+
+- `POST /v1/escrow/sealed/deletions {record_hashes[1..50], basis}`（`basis ∈ data_subject_request / retention_expiry / contract_end / other`）：任一筆被爭議保全通知（05 §4）涵蓋 → 409 `legal_hold`；否則同一交易寫 `escrow.wrap_destructions`、刪除該筆**全部**包裝、租戶保管鏈記 `escrow_wraps_destroyed {record_hashes, basis, backup_expires_at}`。內容密文、指紋、收據、保管鏈不動。`backup_expires_at`＝銷毀時點＋`ADRL_ESCROW_BACKUP_RETENTION_DAYS`（預設 35 日）；在此之前查詢與證明書一律標「備份屆期前不宣告完成」。
+- 代理商端：SDK `destroyOriginals` 在 ADR Ledger 成功後覆寫本地原文與 m（`exportOriginal` 改為拋出「已依刪除登記銷毀」）。
+- （v0.1.10 修正）`escrow.sealed.envelope_json` 保存收件時之完整信封（含原始包裝）；刪除登記之同一交易一併清為 NULL，否則 ADR Ledger 仍持有包裝、加密銷毀不完整（v0.1.9 實作漏清；migration 070 對既有已銷毀列補清）。
+- （v0.1.10）爭議保全於結案登記後六十日解除（05-console §8）；解除事件 `dispute_hold_released` 先寫入保管紀錄，才判斷可否刪除。
+- 爭議保全通知沿用 05 §4；**限期提出請求**（05 §7）沿用、不做前稿其餘補救機制。
+
+### 7.8 保管方移交（重新包裝、銷毀舊鑰）
+
+1. 新保管方之公鑰登記為 `custodian` 層金鑰（公開事件）。
+2. `handover-plan`：列出現行 `release` 包裝封給舊保管方金鑰之紀錄，產生 `core`（`kind:"handover"`, `trigger:"custodian_handover"`, `target_key_id`＝新保管方金鑰代號）。
+3. 兩位核准人簽 `core` → `handover-execute`：先在公開釋出鏈寫 `escrow_custodian_handover_logged`（同 §7.6 規則），ADR Ledger 層解外層 → 舊保管方（PAM 授權中）解內層得 `ck`、封給新保管方（AAD 綁移交代號）→ 新保管方在自己環境開出 `ck`、建立新 `release` 包裝（ADR Ledger 層∘新保管方）→ ADR Ledger 以 `version+1` 存入、各租戶保管鏈記 `escrow_release_wraps_rewrapped`，舊保管方層金鑰退役（公開事件）。
+4. 銷毀舊鑰：由保管方專案擁有者銷毀舊 KMS 金鑰版本（（服務端實作，未開源） §4）；此後舊版本包裝永遠無法開啟。內容密文全程未動。
+- 實作：（服務端實作，未開源）、CLI （服務端實作，未開源）（`approve`／`release`／`handover-plan`／`handover-execute`，雛形），測試 （服務端實作，未開源）。
+
+### 7.9 設定與部署閘門
+
+| 設定 | 說明 |
+|---|---|
+| `ADRL_ESCROW_CUSTODY=off｜required` | 預設 `off`（有送託管照收，不強制）。`required` = 缺一拒收 |
+| `ADRL_ESCROW_DISCLOSURE_PUBLISHED=YYYY-MM-DD` | 官網／條款已改為過渡期說法之日期；正式模式 `required` 缺此值拒啟 |
+| `ADRL_ESCROW_BACKUP_RETENTION_DAYS` | 預設 35 |
+| `ADRL_ESCROW_AUTH_ROOTS_FILE` | 授權書釘選根憑證（PEM bundle） |
+| 部署清單 `escrow_custody{mode, disclosure_published_at, custodian_project_id}` | `infra:preflight`：`mode=required` 而 `disclosure_published_at` 未設 → `escrow_disclosure` 失敗；`custodian_project_id` 須填且不得等於 `gcp.project_id` |
+
+### 7.10 密文分層到不可改寫物件儲存（v0.1.10 增補，E2）
+
+> 依據：研究報告 §2.5（每日分層、GCS Bucket Lock、按年分區、十年到期整段刪）、§8.1（加密銷毀之條件）。
+
+| 項目 | 規則 |
+|---|---|
+| 對象 | `escrow.sealed` 之內容層（header、nonce、ct）；收件日（`received_at` 之 UTC 日曆日）早於「今日 − `ADRL_ESCROW_TIER_HOT_DAYS`（預設 30）」者。**包裝永遠留在資料庫**（刪除登記＝刪包裝） |
+| 物件 | 每（日誌, 收件日）一組，依 seq 排序、每物件至多 5000 筆：`<log_id>/<YYYY-MM-DD>/part-<nnnn>.json`；內容＝JCS `{spec, type:"escrow_tier_object", format:"adr-escrow-tier/1", region, log_id, day, part, items[{record_hash, seq, escrow_sha256, header, nonce, ct}]}`（決定性：同一組重建之位元組相同） |
+| 分區 | 每收件年度一個分區 `<region>-<YYYY>`；正式為 GCS 桶 `<prefix>-<region>-<YYYY>`（Bucket Lock，保留期十年、鎖定不可逆；（服務端實作，未開源），未 apply）。設定 `ADRL_ESCROW_TIER_STORE=gcs:<prefix>`（開發／演練可 `file:<dir>`，正式模式拒用） |
+| 搬移順序 | ① 先驗資料庫副本：`SHA-256(envelope_json) = escrow_sha256` 且其 ct／nonce 等於欄位值；② 寫入（只建立、永不覆寫；同鍵已存在者讀回比對）；③ **讀回**：物件 SHA-256 等於寫入前算出之值、逐筆 record_hash／nonce／ct 與資料庫相同；④ 同一交易：登記 `escrow.tier_objects`／`tier_items`、租戶保管鏈 `escrow_tiered`（`{format, store, partition, day, retain_until, objects[{object_key, object_sha256, size_bytes, item_count, first_seq, last_seq}]}`，隨 `custody_head` 錨定取得時戳）、清除 `ct` 與 `envelope_json`。任一步不符即停止該組、資料庫副本保留，回報異常（`db_integrity`／`store_error`／`readback_mismatch`／`object_conflict`）；中斷於 ② 與 ④ 之間者，下次重跑以讀回比對接續，不遺失 |
+| 資料庫閘門 | `escrow.sealed` 觸發器 `sealed_guard`：只允許兩種更新——`ct → NULL`（須有 `tier_items`）、`envelope_json → NULL`（須有 `tier_items` 或 `wrap_destructions`）；改寫其他欄位、改回非 NULL、DELETE 一律拒絕。執行期角色僅有 `UPDATE (ct, envelope_json)` 權限 |
+| 讀取 | 代理商讀回、釋出、移交透明地自資料庫或物件儲存擇一；物件來源者再驗：物件 SHA-256 等於登記值、項目屬於該筆，並以 version 1 包裝重組收件時之信封，`escrowSha256` 必等於 `escrow_sha256`（包裝已銷毀者無從重組，但也已無法開啟）。不符 → 500 `content_corrupt`（不交付、不寫下載事件）；儲存不可用 → 503 `content_unavailable` |
+| 十年到期 | `escrow-tier.ts expire-partition`：分區內每一物件之 `retain_until` 皆已屆滿才執行；刪除整個分區（桶）、登記 `escrow.tier_partition_expiries`、各受影響租戶鏈 `escrow_tier_expired`；此後讀取 410 `content_expired`。不設桶 lifecycle 自動刪除（刪除須留保管紀錄） |
+| 稽核 | `escrow-tier.ts audit`：重讀每一登記物件比對 SHA-256 |
+| 實作 | （服務端實作，未開源）（`WormObjectStore`：`MemoryWormStore` 測試、`FileWormStore` 檔案系統模擬（暫存檔＋hard link 不覆寫、0444、保留期檔）、`GcsWormStore`（`ifGenerationMatch=0`））；CLI `src/cli/escrow-tier.ts run｜audit｜expire-partition`；測試 （服務端實作，未開源） |
+
+### 7.11 驗證器解密 `/3`（v0.1.10 增補）
+
+驗證器（CLI `--escrow`／`--escrow-key`／`--escrow-export`，網頁「解密託管」）在本機解密，不上傳任何資料。可用組合：(1) `/3` 信封，或 `GET /v1/escrow/sealed/{record_hash}` 之回應，配代理商自鑰（owner 包裝）或部署者鑰（deployer 包裝）；(2) 釋出包 `escrow_release_package`，配申請人一次性私鑰（`openForRequester`，AAD 綁 `release_id`），內容層以 core `openEscrowCustodyContentOnly` 開啟。解出後以 `record_secret` 衍生鹽、重算 `record_hash` 必須等於標頭，並可匯出 04 §1 原文包（含鹽、不含 m）供一般驗證。`escrow.commitment`：同時提供該筆之證明包或證明書時比對 `escrow_sha256`（日誌項目與收據 03 §8，或證明書 `original_custody.escrow_sha256`）；信封之值由 `escrowSha256` 重算（取回回應帶 `received_wraps` 者以收件時包裝重組後重算，§7.3 第 6 項），釋出包無收件時包裝、只比對所載值。不符 ✗（結束碼 1）；未提供證明包或證明書為「未驗」；解不開結束碼 64。core 新增（純新增）：`checkEscrowCustodyContentShape`、`openEscrowCustodyContentOnly`。

@@ -15,6 +15,8 @@ export interface LogEntry {
   received_at: string;
   record: SubmissionRecord;
   submission_sig: SignatureObject;
+  /** v0.1.9 (spec 03 §2, 06-escrow §7): SHA-256 of the adr-escrow/3 envelope accepted in the same request. Present only then. */
+  escrow_sha256?: string;
 }
 
 export interface ReceiptPayload {
@@ -31,6 +33,8 @@ export interface ReceiptPayload {
   mmd_seconds: number;
   chain: { prev: ChainPrev; fork: boolean };
   mirrors: string[];
+  /** v0.1.9: same value as the log entry's escrow_sha256 (present only when an escrow envelope was accepted with the record). */
+  escrow_sha256?: string;
 }
 
 export interface SthPayload {

@@ -105,3 +105,33 @@ ADR Ledger 簽章輸入    = UTF-8("adr-ledger/0.1/custody_event\n") || JCS(NFC(
 ## 6. 平台持有資料之影響
 
 本增補新增保存：party 名稱與後台憑證雜湊、owner／co_client 登錄、代理人 `serves_party_id`、客戶自報之工具清單（工具名稱、類別、風險級）、爭議通知之案件參考／備註／通知書全文（帳號庫）、保管紀錄（紀錄庫，只含代碼、流水號、雜湊）、ADR Ledger 停機區間。§5.4 表中「調閱、證明書申請、爭議保全通知紀錄」「租戶帳號與聯絡資料」兩列已涵蓋前述帳號庫資料；**工具清單內容**為新列，建議回寫至資料清單（非個資；屬營業資訊；保存期同紀錄）。
+
+## 7. v0.1.9 增補：原文強制加密託管之保管事件、限期提出請求（E1）
+
+| `event_type` | 鏈 | 何時 |
+|---|---|---|
+| `escrow_mode_changed` | 租戶 | 營運者變更 `required`↔`hash_only`（body 只有前後值與理由、契約代號之 SHA-256） |
+| `escrow_release_requested`／`escrow_released` | 租戶 | 釋出申請成立／執行完成（含公開事件之 seq 與雜湊） |
+| `escrow_wraps_destroyed` | 租戶 | 刪除登記＋加密銷毀（`record_hashes`、`basis`、`backup_expires_at`） |
+| `escrow_downloaded`（`via: custody_api`） | 租戶 | 代理商取回自己之 `/3` 信封（先寫後回） |
+| `escrow_release_wraps_rewrapped` | 租戶 | 保管方移交後新包裝存入 |
+| `production_request_filed`／`originals_produced`／`production_refused` | 租戶 | 限期提出請求 |
+| `escrow_layer_key_registered`／`_retired`、`escrow_release_approver_registered`、`escrow_release_logged`、`escrow_custodian_handover_logged` | **公開釋出鏈**（06-escrow §7.6） | 金鑰、核准人、釋出、移交；免驗證可讀、寫入公開鏡像 |
+
+**限期提出請求**（報告 §2 保留項）：`POST /v1/console/tenants/{tenant_id}/production-requests {seqs[1..50]}`（提出人須看得見所列紀錄，否則 404），期限＝提出時點＋14 日；租戶 owner 以 `…/{request_id}/response {outcome: produced | refused}` 回覆；`GET` 列表狀態 `open／produced／refused／unanswered`（逾期未答）。owner 看全部、其他人只看自己提出者。釋出程序與本請求獨立：代理商自行提出原文即可不必走釋出。
+
+前稿（保管稿）之保管抽查、原文庫偵測、`escrow_only` 不做；爭議保全通知（§4）沿用，且為刪除登記之法律保全閘門（06-escrow §7.7）。
+
+## 8. v0.1.10 增補：爭議保全結案登記與到期解除（E2，2026-12-11）
+
+依據：三方協議之爭議保全條款（爭議終結後六十日內暫停刪除，期間屆滿前得另提通知延長）。
+
+| 項目 | 規則 |
+|---|---|
+| 登記 | `POST /v1/console/tenants/{tenant_id}/disputes/{notice_id}/closure {resolved_on, basis, document_sha256?}`；看得見該通知者（提出人、在該租戶有角色之受通知人、owner）皆可登記。`resolved_on`＝爭議終結之日曆日（Asia/Taipei），不得晚於今日、不得早於通知日；`basis ∈ final_judgment / arbitral_award / settlement / withdrawal / other`；`document_sha256` 選填（判決確定證明、和解書等之雜湊，ADR Ledger 不收文件本身） |
+| 一次 | 每一通知只能登記一次；相同內容重送 → 200 `replayed`；不同內容 → 409 `conflict`（更正＝另提通知，不改舊登記） |
+| 期間計算 | 民法第 120 條第 2 項（始日不算入）、第 121 條第 1 項（末日終止）：終結日 D → 第 1 日 D+1 … 第 60 日 D+60，於 D+60 之 24:00（台北）終止；`hold_until`＝(D+61) 00:00:00+08:00，**此時點（含）起**保全解除。登記日晚於 D 者自登記日起算（取兩者較晚），使他方在 ADR Ledger 留有登記後仍有完整六十日可另提通知延長 |
+| 效力 | 只影響 ADR Ledger 端之刪除閘門（06-escrow §7.7 `legal_hold`）：同一紀錄另有其他仍在保全中之通知者照樣 409；延長＝期間屆滿前另提通知（§4） |
+| 保管紀錄 | 登記時 `dispute_closure_registered`（body `{notice_id, resolved_on, basis, document_sha256, hold_until, hold_days: 60}`，parties＝全部受通知人）；屆期時 `dispute_hold_released`（`{notice_id, hold_until, record_hashes}`，actor operator），由定期掃描（`ADRL_DISPUTE_HOLD_SWEEP_MS`，預設 1 小時）或屆期後第一次刪除請求寫入，每一通知只寫一次，且**先於**任何據以執行之 `escrow_wraps_destroyed` |
+| 查詢 | 通知物件另帶 `closure`（null 或登記內容＋`hold_until`）、`hold`（`in_force`／`released`）、`released`（null 或 `{released_at, custody_seq}`） |
+| 資料表 | `accounts.dispute_closures`、`accounts.dispute_hold_releases`（只增，觸發器禁改刪；migration 070） |

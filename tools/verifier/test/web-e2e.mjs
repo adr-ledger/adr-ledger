@@ -139,6 +139,18 @@ try {
     await page.click('#escrow-clear');
     await page.waitForFunction(() => document.getElementById('verdict')?.dataset.verdict === 'unverifiable');
     check((await page.textContent('#escrow-key-name')) === '未載入', `[${tag}] 清除後私鑰自記憶體移除`);
+    // 10b) adr-escrow/3 釋出包＋申請人一次性私鑰＋帶 escrow_sha256 之證明包 → 一致、承諾比對 ✓、可下載原文包
+    await dropFiles([{ name: 'intent.escrow3.bundle.json', text: readFileSync(fx.escrow3Bundle, 'utf8') }]);
+    await page.setInputFiles('#escrow-env', fx.releasePackage);
+    await page.setInputFiles('#escrow-key', fx.requesterKey);
+    await page.waitForFunction(() => document.getElementById('verdict')?.dataset.verdict === 'consistent');
+    check((await page.locator('#escrow-status [data-check="escrow.commitment"][data-status="pass"]').count()) === 1, `[${tag}] 釋出包：託管承諾比對 ✓`);
+    check((await page.locator('#escrow-status button.escrow-dl').count()) === 1, `[${tag}] 釋出包：可下載原文包`);
+    const overflow10 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    check(overflow10 <= 0, `[${tag}] 託管結果無水平捲動（溢出 ${overflow10}px）`);
+    await page.locator('#escrow-status').screenshot({ path: shots + `10b-escrow3-release-${tag}.png` });
+    await page.click('#escrow-clear');
+    await page.waitForFunction(() => document.getElementById('verdict')?.dataset.verdict === 'unverifiable');
     // 11) 公開鏡像：鏡像金鑰一併釘選 → 跨鏡像比對通過
     await setTrust(`${DEMO_FP} ${fx.mirrorKeyFingerprint}`);
     await page.setInputFiles('#mirror', fx.mirror);

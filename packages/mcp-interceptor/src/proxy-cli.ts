@@ -4,24 +4,22 @@
 //   adrl-mcp-proxy --config proxy.json -- <server command> [args...]
 //
 // proxy.json: { "ledger": { baseUrl, apiToken, tenantId, agentId, homeRegion, keyId, secretKeyFile, storePath,
-//               ledgerKeys?, failPolicy? }, "reconcileKeyFile"?: path, "tools"?: { name: action_class | policy },
+//               ledgerKeys?, failPolicy?, includeRawInput?, custody? }, "reconcileKeyFile"?: path,
+//               "tools"?: { name: action_class | policy },
 //               "unclassifiedPolicy"?: "closed" (default) | "open" }
 // On the first tools/list the proxy prints how every tool is classified (and which are fail-closed) to stderr;
 // confirm it and pin tools in "tools" — unclassified tools are fail-closed unless unclassifiedPolicy is "open".
+// custody (E2, adr-escrow/3; same fields as the SDK's `custody` option): { ownerPublicKey, operatorPublicKey,
+// custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? } — required when
+// the service runs ADRL_ESCROW_CUSTODY=required for this tenant; a malformed key or key-id mismatch refuses to start.
 // Key files hold base64url raw bytes (agent Ed25519 secret: 32 bytes; reconcile key: ≥32 bytes) and must be 0600.
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { fromB64url } from '@adr-ledger/core';
 import { LedgerClient } from '@adr-ledger/sdk';
 import { bridgeTransports } from './adapters.js';
 import { McpLedgerInterceptor } from './interceptor.js';
-
-function readKey(path: string): Uint8Array {
-  const mode = statSync(path).mode & 0o077;
-  if (mode) throw new Error(`${path}: key file must not be readable by group/others (chmod 600)`);
-  return fromB64url(readFileSync(path, 'utf8').trim());
-}
+import { ledgerOptionsFromConfig, readKeyFile as readKey } from './proxy-config.js';
 
 async function main(argv: string[]) {
   const sep = argv.indexOf('--');
@@ -32,19 +30,7 @@ async function main(argv: string[]) {
   }
   const cfg = JSON.parse(readFileSync(argv[ci + 1]!, 'utf8'));
   const l = cfg.ledger;
-  const ledger = await LedgerClient.open({
-    baseUrl: l.baseUrl,
-    apiToken: l.apiToken,
-    tenantId: l.tenantId,
-    agentId: l.agentId,
-    homeRegion: l.homeRegion,
-    vendorId: l.vendorId,
-    deployerId: l.deployerId,
-    signer: { keyId: l.keyId, secretKey: readKey(l.secretKeyFile) },
-    storePath: l.storePath,
-    ledgerKeys: l.ledgerKeys,
-    failPolicy: l.failPolicy,
-  });
+  const ledger = await LedgerClient.open(ledgerOptionsFromConfig(l));
   const ic = await McpLedgerInterceptor.create({
     ledger,
     position: 'proxy',

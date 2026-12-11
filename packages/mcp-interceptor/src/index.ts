@@ -3,6 +3,7 @@ export {
   McpLedgerInterceptor,
   recorderMark,
   resolveTraceId,
+  resolveInputSummary,
   BLOCKED_ERROR_CODE,
   INTERCEPTOR_VERSION,
   type McpInterceptorOptions,
@@ -15,6 +16,7 @@ export {
 export { interceptClient, interceptServer, bridgeTransports, type ClientInterceptOptions, type BridgeHandle } from './adapters.js';
 export {
   TRACE_META_KEY,
+  INPUT_SUMMARY_META_KEY,
   mcpCallDigest,
   mcpOutcomeDigest,
   reconcileFieldsForCall,
@@ -40,4 +42,5 @@ export {
   type UnclassifiedPolicy,
   type ToolClassification,
 } from './policy.js';
+export { ledgerOptionsFromConfig, CUSTODY_CONFIG_FIELDS, ProxyConfigError, type ProxyLedgerConfig } from './proxy-config.js';
 export { reconcileStores, type LocalReport, type LocalItem, type LocalSide, type LocalStatus } from './reconcile-local.js';

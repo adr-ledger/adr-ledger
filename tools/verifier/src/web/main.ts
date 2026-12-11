@@ -9,7 +9,7 @@ import { parseHeadersJson, parseTsaRootFile } from '../l2l3.js';
 import { classify, type NamedJson } from '../inputs.js';
 import { GROUPS, REASON_TEXT, STATUS_MARK, type GroupId } from '../texts.js';
 import { parseJsonStrict } from '../strict-json.js';
-import { openEscrowFile, parseEscrowKey } from '../escrow.js';
+import { escrowChecks, openEscrowInputs, parseEscrowKey, type EscrowOpened } from '../escrow.js';
 import { DEMO_KEY_LABEL } from '../trust.js';
 import { KEY_PROTECTION_NOTE } from '../certificate.js';
 
@@ -27,10 +27,10 @@ let tsaRoots: Array<{ name: string; ders: Uint8Array[] }> = [];
 let blockHeaders: { name: string; map: Record<number, string> } | undefined;
 /** 公開鏡像快照檔（adrl-mirror/1） */
 let mirrorFiles: NamedJson[] = [];
-/** 託管：信封與收件人私鑰。私鑰只留在記憶體（不寫入任何儲存），清除時歸零。 */
+/** 託管：信封／釋出包與私鑰。私鑰只留在記憶體（不寫入任何儲存），清除時歸零。 */
 let escrowEnvelopes: NamedJson[] = [];
 let escrowKey: { name: string; key: Uint8Array } | undefined;
-let escrowOpened: NamedJson[] = [];
+let escrowOpened: EscrowOpened[] = [];
 const escrowErrors: string[] = [];
 const optErrors: string[] = [];
 let lastReport: CaseReport | undefined;
@@ -48,7 +48,7 @@ const KIND_TEXT: Record<string, string> = {
   record: '完整紀錄',
   certificate: '證明書',
   mirror: '公開鏡像',
-  escrow: '託管信封（請於「解密託管」提供私鑰）',
+  escrow: '託管信封或釋出包（請於「解密託管」提供私鑰）',
   unknown: '無法辨識',
 };
 
@@ -278,7 +278,7 @@ function caseSection(g: GroupId, cs: CheckResult[]) {
 
 async function refresh() {
   renderFiles();
-  const usable = [...loaded.filter((f) => !f.error), ...escrowOpened];
+  const usable = [...loaded.filter((f) => !f.error), ...escrowOpened.map((o) => o.original)];
   if (!usable.length) {
     $('out').replaceChildren();
     lastReport = undefined;
@@ -319,7 +319,7 @@ function renderOpts() {
   $('opt-err').textContent = optErrors.join('；');
   $('escrow-env-list').textContent = escrowEnvelopes.length ? escrowEnvelopes.map((f) => f.name).join('、') : '未選擇';
   $('escrow-key-name').textContent = escrowKey ? `${escrowKey.name}（已載入記憶體）` : '未載入';
-  $('escrow-status').textContent = escrowOpened.length ? `已解密 ${escrowOpened.length} 份原文包，加入驗證` : '';
+  renderEscrow();
   $('escrow-err').textContent = escrowErrors.join('；');
 }
 
@@ -334,19 +334,41 @@ async function addMirror(list: FileList) {
   await refresh();
 }
 
-/** 以記憶體中之私鑰解密所有已選信封；結果（原文包）加入驗證輸入。 */
+/** 解密結果與逐筆檢查（承諾比對用目前已放入之證明包／證明書）；每份原文包可另存。 */
+function renderEscrow() {
+  const box = $('escrow-status');
+  box.replaceChildren();
+  if (!escrowOpened.length) return;
+  const evidence = loaded.filter((f) => !f.error).map((f) => ({ name: f.name, json: f.json }));
+  box.append(el('div', {}, `已解密 ${escrowOpened.length} 份原文包，加入驗證`));
+  const ul = el('ul', {});
+  for (const o of escrowOpened) {
+    const li = el('li', { class: 'eo', 'data-escrow': o.source }, el('b', {}, `${o.source} → ${o.original.name}`));
+    for (const c of escrowChecks(o, evidence)) {
+      li.append(el('span', { class: `ec ${c.status}`, 'data-check': c.id, 'data-status': c.status }, `${STATUS_MARK[c.status]} ${c.title}：${c.detail}`));
+    }
+    const dl = el('button', { type: 'button', class: 'escrow-dl' }, '下載原文包（含鹽、不含主秘密）');
+    dl.addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(o.original.json, null, 2)], { type: 'application/json' });
+      const a = el('a', { href: URL.createObjectURL(blob), download: `${o.record_hash.slice(0, 16)}.original.json` }) as HTMLAnchorElement;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    li.append(dl);
+    ul.append(li);
+  }
+  box.append(ul);
+}
+
+/** 以記憶體中之私鑰解密所有已選信封／釋出包；結果（原文包）加入驗證輸入。 */
 async function openEscrows() {
   escrowErrors.length = 0;
   escrowOpened = [];
   if (escrowKey) {
-    for (const env of escrowEnvelopes) {
-      try {
-        escrowOpened.push(await openEscrowFile(escrowKey.key, env));
-      } catch (e) {
-        escrowErrors.push(`${env.name}：${(e as Error).message}`);
-      }
-    }
-  } else if (escrowEnvelopes.length) escrowErrors.push('請載入收件人私鑰');
+    const r = await openEscrowInputs(escrowKey.key, escrowEnvelopes);
+    escrowOpened = r.opened;
+    for (const f of r.failures) escrowErrors.push(`${f.source}：${f.error}`);
+  } else if (escrowEnvelopes.length) escrowErrors.push('請載入私鑰');
   renderOpts();
   await refresh();
 }
