@@ -83,4 +83,24 @@ describe('custody (adr-escrow/3 with the record)', () => {
     await expect(env.open({ custody: { ...custody, operatorKeyId: custodian.key_id } })).rejects.toBeInstanceOf(RecordInputError);
     await expect(env.open({ storePath: env.storePath + '.2', custody: { ...custody, custodianPublicKey: 'AAAA' } })).rejects.toBeInstanceOf(RecordInputError);
   });
+
+  it('v0.1.11: custody.deployerPublicKey (retired deployer wrap) refuses to start', async () => {
+    const d = generateEscrowKeyPair();
+    await expect(env.open({ storePath: env.storePath + '.3', custody: { ...custody, deployerPublicKey: d.public_key } })).rejects.toThrow(/not supported since v0\.1\.11/);
+  });
+
+  it('v0.1.11: destroyOriginals deletes the local copy only — no request to ADR Ledger; queued records are refused', async () => {
+    const c = await configured(env, { custody });
+    const h = await c.recordIntent(mailIntent);
+    const out = await c.destroyOriginals([h.record_hash], 'data_subject_request');
+    expect(out).toEqual({ destroyed: [h.record_hash], scope: 'local', adr_escrow: 'kept' });
+    expect(() => c.exportOriginal(h.record_hash)).toThrow(/destroyed/);
+    expect(c.custodyEnvelope(h.record_hash)).toBeNull();
+    expect(c.getRecord(h.record_hash)!.receipt).not.toBeNull();
+    env.ledger.inject('http_503', 10);
+    const q = await c.recordIntent(mailIntent);
+    expect(q.status).toBe('queued');
+    await expect(c.destroyOriginals([q.record_hash])).rejects.toThrow(/no receipt/);
+    expect(c.exportOriginal(q.record_hash).record).toBeTruthy();
+  });
 });

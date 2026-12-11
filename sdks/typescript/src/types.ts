@@ -201,7 +201,7 @@ export interface LedgerEvent {
     | 'escrow_key_revoked'
     // 平台模式：執行時平台回報之代理人版本與最近一次經 SDK 記錄之設定不同（可能在平台主控台手動修改）
     | 'platform_version_unrecorded'
-    // v0.1.9 (E1): destroyOriginals() — A destroyed its wraps and the local originals were overwritten
+    // destroyOriginals(): the local originals were overwritten (v0.1.11: local copy only; the escrowed copy is not affected)
     | 'originals_destroyed';
   record_hash?: string;
   detail?: string;
@@ -321,7 +321,7 @@ export interface CustodyOptions {
   custodianPublicKey: string;
   /** Optional backup custodian (reserved; double layer with the same operator key). */
   custodianBackupPublicKey?: string;
-  /** Optional three-party deployer key. */
+  /** NOT SUPPORTED since v0.1.11 (the deployer wrap was retired; originals are held by the third-party custodian only): setting it refuses to start. */
   deployerPublicKey?: string;
   /** Optional cross-checks: expected key ids (SHA-256 fingerprints) given out of band; a mismatch refuses to start. */
   operatorKeyId?: string;

@@ -61,7 +61,7 @@ To pair interceptor and SDK records, put the same trace id (e.g. the model's `to
   service (off by default); described here for review.* Only relevant when the ADR Ledger service has this
   feature enabled for your tenant (otherwise nothing changes). Configure `custody` on the interceptor's own
   `LedgerClient` exactly as for the SDK (`{ ownerPublicKey, operatorPublicKey, custodianPublicKey,
-  custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? }`; for `adrl-mcp-proxy`:
+  custodianBackupPublicKey?, operatorKeyId?, custodianKeyId? }` (`deployerPublicKey` is refused since v0.1.11); for `adrl-mcp-proxy`:
   `ledger.custody` in `proxy.json`). Every interceptor record (config, intent, result) is then sealed on the client and
   sent in the same request as its fingerprint; the receipt must commit the same `escrow_sha256`. A malformed key or a
   key-id mismatch refuses to start. Use a separate `ownerPublicKey` per write path if you want to keep the two paths'

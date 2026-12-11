@@ -135,3 +135,10 @@ ADR Ledger 簽章輸入    = UTF-8("adr-ledger/0.1/custody_event\n") || JCS(NFC(
 | 保管紀錄 | 登記時 `dispute_closure_registered`（body `{notice_id, resolved_on, basis, document_sha256, hold_until, hold_days: 60}`，parties＝全部受通知人）；屆期時 `dispute_hold_released`（`{notice_id, hold_until, record_hashes}`，actor operator），由定期掃描（`ADRL_DISPUTE_HOLD_SWEEP_MS`，預設 1 小時）或屆期後第一次刪除請求寫入，每一通知只寫一次，且**先於**任何據以執行之 `escrow_wraps_destroyed` |
 | 查詢 | 通知物件另帶 `closure`（null 或登記內容＋`hold_until`）、`hold`（`in_force`／`released`）、`released`（null 或 `{released_at, custody_seq}`） |
 | 資料表 | `accounts.dispute_closures`、`accounts.dispute_hold_releases`（只增，觸發器禁改刪；migration 070） |
+
+## 9. v0.1.11 增補：刪除規則收緊（2026-12-12）
+
+- 爭議保全通知（§4）與結案解除（§8）仍是 ADR Ledger 端一切銷毀之閘門；v0.1.11 起銷毀只剩兩條路徑，**皆非租戶觸發**（06-escrow §7.12）：保存期滿（營運者排程，最短 5 年）與當事人本人之刪除請求（身分驗證人簽章＋30 日公開等待期）。租戶呼叫 `POST /v1/escrow/sealed/deletions` 一律 403 `deletion_not_permitted`。
+- 新增租戶保管事件：`escrow_retention_changed`、`escrow_retention_skipped`、`data_subject_erasure_requested`、`data_subject_erasure_held`、`data_subject_erasure_refused`（內容見 06-escrow §7.12.6）。`data_subject_erasure_requested` 之 `parties` 列出租戶 owner 與紀錄所載各方：受通知方在後台即可看見，得於 30 日等待期內依 §4 提出爭議保全通知擋下。
+- `escrow_wraps_destroyed` 另可帶 `run_id`、`retention_years`（保存期滿）或 `request_id`（當事人請求）；既有欄位不變。
+

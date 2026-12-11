@@ -10,7 +10,7 @@
 // On the first tools/list the proxy prints how every tool is classified (and which are fail-closed) to stderr;
 // confirm it and pin tools in "tools" — unclassified tools are fail-closed unless unclassifiedPolicy is "open".
 // custody (E2, adr-escrow/3; same fields as the SDK's `custody` option): { ownerPublicKey, operatorPublicKey,
-// custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? } — required when
+// custodianPublicKey, custodianBackupPublicKey?, operatorKeyId?, custodianKeyId? } (deployerPublicKey refused since v0.1.11) — required when
 // the service runs ADRL_ESCROW_CUSTODY=required for this tenant; a malformed key or key-id mismatch refuses to start.
 // Key files hold base64url raw bytes (agent Ed25519 secret: 32 bytes; reconcile key: ≥32 bytes) and must be 0600.
 import { readFileSync } from 'node:fs';

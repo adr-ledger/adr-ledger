@@ -519,21 +519,25 @@ class LedgerClient:
             c = self.store.custody_envelope(record_hash)
             return json.loads(c["envelope"]) if c else None
 
-    def destroy_originals(self, record_hashes: List[str], basis: str) -> dict:
-        """v0.1.9 (E1) lawful deletion: ADR Ledger destroys its wraps (409 legal_hold under a dispute preservation notice), then the
-        local original and m are overwritten. Fingerprint, receipt and chain stay."""
+    def destroy_originals(self, record_hashes: List[str], basis: Optional[str] = None) -> dict:
+        """Deletes the LOCAL copy only (v0.1.11, spec 06-escrow §7.12): the local original and m are overwritten and the local
+        custody envelope dropped; fingerprint, receipt and chain stay. The escrowed copy held by ADR Ledger is NOT affected — a
+        tenant cannot destroy it (only the end of the contractual retention, at least 5 years, or an erasure request made by
+        the data subject in person destroys it). Records without a receipt are refused so the escrowed copy is never lost
+        before delivery. ``basis`` is accepted for source compatibility and ignored."""
+        del basis
         with self._lock:
             for h in record_hashes:
                 if not isinstance(h, str) or len(h) != 64:
                     raise RecordInputError(f"{h} is not a hex64 record_hash")
-            out = self._transport.post("/v1/escrow/sealed/deletions", {"record_hashes": list(record_hashes), "basis": basis})
-            if out.kind != "ok":
-                body = out.body if isinstance(out.body, dict) else {}
-                raise CustodyRequestError(f"ADR Ledger refused the deletion ({out.kind} {body.get('error', '')}); local originals kept",
-                                          body.get("error", out.kind), body.get("details"))
+                row = self.store.get(h)
+                if row is None:
+                    raise RecordInputError(f"{h} is not in the local store")
+                if row.receipt is None:
+                    raise RecordInputError(f"{h} has not been accepted by ADR Ledger yet (no receipt); its original cannot be destroyed before delivery")
             self.store.purge_originals(list(record_hashes), _iso(self._now()))
             self._emit({"type": "originals_destroyed", "detail": ",".join(record_hashes)})
-            return out.body
+            return {"destroyed": list(record_hashes), "scope": "local", "adr_escrow": "kept"}
 
     def export_original(self, record_hash: str) -> dict:
         with self._lock:
@@ -984,7 +988,7 @@ def _original_from_row(row: StoredRecord) -> dict:
 
 def _custody_keys_from(c: Mapping[str, str]) -> Dict[str, bytes]:
     """v0.1.9 (E1): pins the custody keys (owner_public_key, operator_public_key, custodian_public_key; optional
-    custodian_backup_public_key, deployer_public_key, operator_key_id, custodian_key_id)."""
+    custodian_backup_public_key, operator_key_id, custodian_key_id). deployer_public_key is refused since v0.1.11."""
     from .escrow import escrow_key_id, parse_escrow_public_key
 
     def key(name: str, required: bool) -> Optional[bytes]:
@@ -996,11 +1000,14 @@ def _custody_keys_from(c: Mapping[str, str]) -> Dict[str, bytes]:
             raise RecordInputError(f"custody.{name} must be a base64url X25519 public key (32 bytes)")
         return pk
 
+    # v0.1.11 (spec 06-escrow §7.12.4): the deployer (enterprise) wrap is no longer accepted — originals are held by the
+    # third-party custodian only; refuse to start instead of being refused (422 escrow_wrap_unsupported) later.
+    if c.get("deployer_public_key") is not None:
+        raise RecordInputError("custody.deployer_public_key is not supported since v0.1.11: originals are held by the third-party custodian only (remove the option)")
     out = {"owner": key("owner_public_key", True), "operator": key("operator_public_key", True), "custodian": key("custodian_public_key", True)}
-    for n, k in (("custodian_backup", "custodian_backup_public_key"), ("deployer", "deployer_public_key")):
-        v = key(k, False)
-        if v is not None:
-            out[n] = v
+    v = key("custodian_backup_public_key", False)
+    if v is not None:
+        out["custodian_backup"] = v
     if c.get("operator_key_id") and escrow_key_id(out["operator"]) != c["operator_key_id"]:
         raise RecordInputError("custody.operator_public_key does not match custody.operator_key_id")
     if c.get("custodian_key_id") and escrow_key_id(out["custodian"]) != c["custodian_key_id"]:

@@ -42,7 +42,6 @@ import {
   ReceiptInvalidError,
   RecordInputError,
   StoreWriteError,
-  CustodyRequestError,
 } from './errors.js';
 import { contentHash, isHex64, toolManifestContentHash } from './hashing.js';
 import { coerceNumbers } from './numbers.js';
@@ -412,20 +411,24 @@ export class LedgerClient {
   }
 
   /**
-   * v0.1.9 (E1) lawful deletion: asks ADR Ledger to destroy every wrap it holds (409 legal_hold while a dispute preservation notice
-   * covers a record), then overwrites the local original and m. The fingerprint, receipt and chain stay.
+   * Deletes the LOCAL copy only (v0.1.11, spec 06-escrow §7.12): overwrites the local original and m and drops the local
+   * custody envelope; the fingerprint, receipt and chain stay. The escrowed copy held by ADR Ledger is NOT affected — a
+   * tenant cannot destroy it (it is destroyed only at the end of the contractual retention, at least 5 years, or on an
+   * erasure request made by the data subject in person). Records not yet accepted by ADR Ledger (no receipt) are refused,
+   * so the escrowed copy is never lost before it was delivered. `basis` is accepted for source compatibility and ignored.
    */
-  async destroyOriginals(recordHashes: string[], basis: 'data_subject_request' | 'retention_expiry' | 'contract_end' | 'other'): Promise<Record<string, unknown>> {
+  async destroyOriginals(recordHashes: string[], basis?: string): Promise<{ destroyed: string[]; scope: 'local'; adr_escrow: 'kept' }> {
+    void basis;
     return this.locked(async () => {
-      for (const h of recordHashes) if (!isHex64(h)) throw new RecordInputError(`${h} is not a hex64 record_hash`);
-      const out = await this.transport.post('/v1/escrow/sealed/deletions', { record_hashes: recordHashes, basis });
-      if (out.kind !== 'ok') {
-        const body = (out as { body?: { error?: string; details?: unknown } }).body;
-        throw new CustodyRequestError(`ADR Ledger refused the deletion (${out.kind}${body?.error ? `: ${body.error}` : ''}); local originals kept`, body?.error ?? out.kind, body?.details);
+      for (const h of recordHashes) {
+        if (!isHex64(h)) throw new RecordInputError(`${h} is not a hex64 record_hash`);
+        const row = this.store.get(h);
+        if (!row) throw new RecordInputError(`${h} is not in the local store`);
+        if (!row.receipt) throw new RecordInputError(`${h} has not been accepted by ADR Ledger yet (no receipt); its original cannot be destroyed before delivery`);
       }
       this.store.purgeOriginals(recordHashes, this.now().toISOString());
       this.emit({ type: 'originals_destroyed', detail: recordHashes.join(',') });
-      return out.body as Record<string, unknown>;
+      return { destroyed: [...recordHashes], scope: 'local' as const, adr_escrow: 'kept' as const };
     });
   }
 
@@ -997,8 +1000,10 @@ function custodyKeysFrom(c: NonNullable<LedgerClientOptions['custody']>): Escrow
     operator: key('operatorPublicKey', c.operatorPublicKey, true)!,
     custodian: key('custodianPublicKey', c.custodianPublicKey, true)!,
     custodianBackup: key('custodianBackupPublicKey', c.custodianBackupPublicKey, false),
-    deployer: key('deployerPublicKey', c.deployerPublicKey, false),
   };
+  // v0.1.11 (spec 06-escrow §7.12.4): the deployer (enterprise) wrap is no longer accepted — originals are held by the
+  // third-party custodian only; ADR Ledger answers 422 escrow_wrap_unsupported. Refuse to start instead of failing later.
+  if (c.deployerPublicKey !== undefined) throw new RecordInputError('custody.deployerPublicKey is not supported since v0.1.11: originals are held by the third-party custodian only (remove the option)');
   if (c.operatorKeyId && escrowKeyId(k.operator) !== c.operatorKeyId) throw new RecordInputError('custody.operatorPublicKey does not match custody.operatorKeyId');
   if (c.custodianKeyId && escrowKeyId(k.custodian) !== c.custodianKeyId) throw new RecordInputError('custody.custodianPublicKey does not match custody.custodianKeyId');
   return k;

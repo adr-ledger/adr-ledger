@@ -66,21 +66,28 @@ def test_key_id_mismatch_refuses_to_start(env):
         env.open(custody={**CUSTODY, "operator_key_id": CUSTODIAN["key_id"]})
 
 
-def test_destroy_originals_local_half(env):
-    """A answers (stubbed) → local original + m overwritten, envelope gone, receipt kept; a refusal keeps everything."""
-    from adr_ledger import CustodyRequestError
-    from adr_ledger.transport import HttpOutcome
-
+def test_destroy_originals_local_only(env):
+    """v0.1.11: local original + m overwritten, envelope gone, receipt kept — and NO request to ADR Ledger (its escrowed copy
+    is not the tenant's to destroy). A record without a receipt is refused."""
     c = env.configured(custody=CUSTODY)
     h = c.record_intent(**MAIL)
-    c._transport.post = lambda path, body: HttpOutcome("conflict", status=409, body={"error": "legal_hold"})
-    with pytest.raises(CustodyRequestError) as ei:
-        c.destroy_originals([h.record_hash], "data_subject_request")
-    assert ei.value.error == "legal_hold"
-    assert c.export_original(h.record_hash)["record"]
-    c._transport.post = lambda path, body: HttpOutcome("ok", status=201, body={"destroyed": body["record_hashes"]})
-    assert c.destroy_originals([h.record_hash], "data_subject_request")["destroyed"] == [h.record_hash]
+
+    def no_post(path, body):
+        raise AssertionError(f"destroy_originals must not call ADR Ledger ({path})")
+
+    c._transport.post = no_post
+    out = c.destroy_originals([h.record_hash], "data_subject_request")
+    assert out == {"destroyed": [h.record_hash], "scope": "local", "adr_escrow": "kept"}
     with pytest.raises(RecordInputError, match="destroyed"):
         c.export_original(h.record_hash)
     assert c.custody_envelope(h.record_hash) is None
     assert c.get_record(h.record_hash).receipt is not None
+    with pytest.raises(RecordInputError, match="not in the local store"):
+        c.destroy_originals(["00" * 32])
+
+
+def test_deployer_wrap_refused_v0_1_11(env):
+    """v0.1.11: the deployer (enterprise) wrap is retired; custody.deployer_public_key refuses to start."""
+    d = generate_escrow_key_pair()
+    with pytest.raises(RecordInputError, match="v0.1.11"):
+        env.open(custody={**CUSTODY, "deployer_public_key": d["public_key"]})

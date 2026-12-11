@@ -22,6 +22,11 @@ info:
     v0.1.10 (E2, 2026-12-11) ADDED: POST /v1/console/tenants/{tenant_id}/disputes/{notice_id}/closure (spec 05 §8; notices gain
     closure / hold / released); GET /v1/escrow/sealed/{record_hash} gains storage and received_wraps and may answer 410 / 500 / 503
     (ciphertext tiering to write-once object storage, spec 06-escrow §7.10). Existing paths and fields do not change.
+    v0.1.11 (E3, 2026-12-12) deletion rules: POST /v1/escrow/sealed/deletions now answers 403 deletion_not_permitted for every
+    request (a tenant can no longer destroy the escrowed copy); destruction happens only at the end of the contractual retention
+    (operator job, at least 5 years) or on a data-subject erasure request (identity attested, 30-day public waiting period).
+    ADDED: /v1/admin/tenants/{tenant_id}/escrow-retention, /v1/admin/escrow/dsr-verifiers, /v1/admin/escrow/data-subject-requests*;
+    POST /v1/records 422 escrow_wrap_unsupported (a new adr-escrow/3 envelope with a deployer wrap; spec 06-escrow §7.12).
 servers:
   - url: http://localhost:8787
 security:
@@ -295,7 +300,7 @@ paths:
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: tenant_mismatch / unknown_agent / unknown_key / key_revoked }
         '409': { description: record_hash_conflict }
-        '422': { description: 'v0.1.9 step 8b: escrow_required (service ADRL_ESCROW_CUSTODY=required, tenant not hash_only, no escrow) / escrow_hash_mismatch / escrow_mismatch (header of another record) / escrow_layer_key_unknown (release wrap not sealed to a current operator / custodian layer key); schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])', x-site-description: 'schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
+        '422': { description: 'v0.1.9 step 8b: escrow_required (service ADRL_ESCROW_CUSTODY=required, tenant not hash_only, no escrow) / escrow_hash_mismatch / escrow_mismatch (header of another record) / escrow_layer_key_unknown (release wrap not sealed to a current operator / custodian layer key) / escrow_wrap_unsupported (v0.1.11: deployer wrap no longer accepted); schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])', x-site-description: 'schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
         '503': { description: unavailable (retry with the same envelope) }
   /v1/records/{record_hash}:
     get:
@@ -549,23 +554,15 @@ paths:
   /v1/escrow/sealed/deletions:
     post:
       x-site-hidden: 'E1：官網與條款改寫前不在官網開發者文件公開'
-      summary: 'Lawful deletion registration + crypto-erase: ADR Ledger deletes every wrap it holds for the records (content stays write-once, unopenable); refused 409 legal_hold under a dispute preservation notice; completes after backup expiry'
+      summary: 'v0.1.11: always refused (403 deletion_not_permitted, nothing written) — a tenant cannot destroy the escrowed copy. Destruction happens only at the end of the contractual retention (operator job, at least 5 years after receipt) or on an erasure request by the data subject in person (identity attested, 30-day public waiting period); spec 06-escrow §7.12. The SDK destroyOriginals deletes only the local copy. (v0.1.9–v0.1.10: deletion registration by the tenant with basis data_subject_request / retention_expiry / contract_end / other.)'
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
-            schema:
-              type: object
-              required: [record_hashes, basis]
-              properties:
-                record_hashes: { type: array, minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/Hex64' } }
-                basis: { enum: [data_subject_request, retention_expiry, contract_end, other] }
-                requested_by: { type: string }
+            schema: { type: object }
       responses:
-        '201': { description: '{destroyed[], already[], destroyed_at, backup_expires_at, custody_seq}' }
-        '200': { description: all already destroyed }
-        '404': { description: not_found }
-        '409': { description: legal_hold }
+        '401': { description: unauthorized }
+        '403': { description: 'deletion_not_permitted (every basis, v0.1.11)' }
   /v1/escrow/sealed-mode:
     get:
       x-site-hidden: 'E1：官網與條款改寫前不在官網開發者文件公開'

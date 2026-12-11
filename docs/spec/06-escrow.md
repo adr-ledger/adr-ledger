@@ -123,10 +123,10 @@ HPKE（RFC 9180）base mode、single-shot：
 | ADR Ledger 看得到什麼 | 只有密文、包裝與金鑰代號；內容金鑰 `ck` 的每一份包裝 ADR Ledger 都打不開（ADR Ledger 層解開後仍是保管方層密文） |
 | 「只存指紋」限縮方案 | 租戶層級設定 `hash_only`，**預設關閉**，只能由管理端（營運者）依企業書面契約設定（`POST /v1/admin/tenants/{id}/escrow-mode`，需 `reason`、`contract_ref`；保管鏈事件 `escrow_mode_changed` 只記雜湊）；證明書逐筆標「原文未託管」 |
 | 釋出觸發 | 只有**法院**、**仲裁**、**雙方同意**三種；**不做**契約預設釋出（T4）。授權文件格式見 §7.5 |
-| 雙層包裝 | 每筆 `ck` 先以保管方層金鑰包裝、再以 ADR Ledger 層金鑰包裝；另包代理商自鑰一份（自己可讀回）。不採 Shamir 分持 |
+| 雙層包裝 | 每筆 `ck` 先以保管方層金鑰包裝、再以 ADR Ledger 層金鑰包裝；另包代理商自鑰一份（自己可讀回）。不採 Shamir 分持。v0.1.11 起不再接受部署者（企業客戶）包裝，原文統一由第三方保管（§7.12.4） |
 | 過渡期保管方 | 保管方層也由 ADR Ledger 自管，但金鑰在**獨立 GCP 專案**、ADR 服務帳號**無**解包裝權限、每次解包裝須**兩人核准**（§7.6） |
 | 公開透明 | 每次解包裝**之前**，釋出事件必須先寫入公開釋出鏈並取得 ADR Ledger 簽章之事件（收據）；兩層各自驗證，未記錄不能解（程式強制，§7.6） |
-| 刪除 | 合法刪除登記＝刪 ADR Ledger 持有之該筆全部包裝＋代理商刪本地；密文留在不可改寫儲存但不可回復；備份屆期才宣告完成（§7.7） |
+| 刪除 | 合法刪除登記＝刪 ADR Ledger 持有之該筆全部包裝＋代理商刪本地；密文留在不可改寫儲存但不可回復；備份屆期才宣告完成（§7.7）。**v0.1.11 起**代理商不得觸發 ADR Ledger 端之銷毀，只剩保存期滿（最短 5 年，營運者排程執行）與當事人本人之刪除請求（驗身分＋30 日公開等待期）兩條路徑（§7.12） |
 | 不做 | 前一稿之保管抽查（`adr-por/1`）、原文庫類別偵測、`escrow_only`、`store_class`、契約預設釋出 T4 |
 
 ### 7.2 信封
@@ -151,7 +151,7 @@ HPKE（RFC 9180）base mode、single-shot：
 | `owner`（必有） | HPKE（§2 套件）封 `ck` 給代理商自鑰，info `adr-ledger/escrow/3/owner` |
 | `release`（必有） | 內層 `inner = HPKE(保管方層公鑰, ck)`（info `…/custodian`，80 bytes＝enc‖ct）；外層 `HPKE(ADR Ledger 層公鑰, inner)`（info `…/operator`） |
 | `release_backup`（選用） | 同 `release`，以備援保管方層公鑰為內層（預留第二家保管方） |
-| `deployer`（選用） | 三方模式部署者公鑰，info `…/deployer` |
+| `deployer`（選用；**v0.1.11 起新送件不接受**） | 三方模式部署者公鑰，info `…/deployer`。格式定義不變、舊資料照舊可驗可開（§7.11）；v0.1.11 起收件出現即 422 `escrow_wrap_unsupported`（§7.12.4） |
 | 順序與白名單 | `wraps` 依 owner、release、release_backup、deployer 排序；多一欄、缺 owner／release、長度不對 → 422 `schema_invalid`（`problems[]`），core `checkEscrowCustodyEnvelopeShape` |
 | 金鑰代號 | 同 §4 `escrowKeyId`（任何人可由公鑰自算） |
 
@@ -168,7 +168,7 @@ HPKE（RFC 9180）base mode、single-shot：
 
 ### 7.4 SDK（sdks/README.md §12）
 
-`custody` 選項（TS `{ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId?}`；Python 同名 snake_case）：每筆紀錄在寫入本地原文庫的同一 SQLite 交易內封裝 `/3`（新增表 `custody_envelopes`，原文庫格式字串不變），隨送件同一請求送出，重試永遠送同一份位元組；收據未承諾 `escrow_sha256` → `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 不可用時之 fail-closed／fail-open 規則不變（付款、刪除照樣擋下；佇列中之紀錄連同密文稍後補送）。`includeRawInput`／`include_raw_input` 新增、**預設 true**：使用者輸入原文存入完整紀錄 `ext.input_summary`（雜湊欄位，隨原文託管；ADR Ledger 收不到明文）。`destroyOriginals`／`destroy_originals`：先請 ADR Ledger 刪包裝（保全中 409 `legal_hold`），成功後覆寫本地原文與 m，指紋與收據保留。
+`custody` 選項（TS `{ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId?}`；Python 同名 snake_case）：每筆紀錄在寫入本地原文庫的同一 SQLite 交易內封裝 `/3`（新增表 `custody_envelopes`，原文庫格式字串不變），隨送件同一請求送出，重試永遠送同一份位元組；收據未承諾 `escrow_sha256` → `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 不可用時之 fail-closed／fail-open 規則不變（付款、刪除照樣擋下；佇列中之紀錄連同密文稍後補送）。`includeRawInput`／`include_raw_input` 新增、**預設 true**：使用者輸入原文存入完整紀錄 `ext.input_summary`（雜湊欄位，隨原文託管；ADR Ledger 收不到明文）。`destroyOriginals`／`destroy_originals`：先請 ADR Ledger 刪包裝（保全中 409 `legal_hold`），成功後覆寫本地原文與 m，指紋與收據保留。**v0.1.11 起**：`destroyOriginals` 只刪本地那份、不向 ADR Ledger 請求（ADR Ledger 端副本不受影響）；`deployerPublicKey`／`deployer_public_key` 拒絕啟動（§7.12.5）。
 
 #### 7.4.1 第二寫入路徑（MCP 攔截器；v0.1.10 增補）
 
@@ -207,8 +207,8 @@ HPKE（RFC 9180）base mode、single-shot：
 
 ### 7.7 刪除登記＋加密銷毀；爭議保全；限期提出請求
 
-- `POST /v1/escrow/sealed/deletions {record_hashes[1..50], basis}`（`basis ∈ data_subject_request / retention_expiry / contract_end / other`）：任一筆被爭議保全通知（05 §4）涵蓋 → 409 `legal_hold`；否則同一交易寫 `escrow.wrap_destructions`、刪除該筆**全部**包裝、租戶保管鏈記 `escrow_wraps_destroyed {record_hashes, basis, backup_expires_at}`。內容密文、指紋、收據、保管鏈不動。`backup_expires_at`＝銷毀時點＋`ADRL_ESCROW_BACKUP_RETENTION_DAYS`（預設 35 日）；在此之前查詢與證明書一律標「備份屆期前不宣告完成」。
-- 代理商端：SDK `destroyOriginals` 在 ADR Ledger 成功後覆寫本地原文與 m（`exportOriginal` 改為拋出「已依刪除登記銷毀」）。
+- （v0.1.9–v0.1.10；**v0.1.11 起此端點一律 403 `deletion_not_permitted`**，銷毀改依 §7.12）`POST /v1/escrow/sealed/deletions {record_hashes[1..50], basis}`（`basis ∈ data_subject_request / retention_expiry / contract_end / other`）：任一筆被爭議保全通知（05 §4）涵蓋 → 409 `legal_hold`；否則同一交易寫 `escrow.wrap_destructions`、刪除該筆**全部**包裝、租戶保管鏈記 `escrow_wraps_destroyed {record_hashes, basis, backup_expires_at}`。內容密文、指紋、收據、保管鏈不動。`backup_expires_at`＝銷毀時點＋`ADRL_ESCROW_BACKUP_RETENTION_DAYS`（預設 35 日）；在此之前查詢與證明書一律標「備份屆期前不宣告完成」。
+- 代理商端：SDK `destroyOriginals` 在 ADR Ledger 成功後覆寫本地原文與 m（`exportOriginal` 改為拋出「已依刪除登記銷毀」）。v0.1.11 起只覆寫本地、不經 ADR Ledger（§7.12.5）。
 - （v0.1.10 修正）`escrow.sealed.envelope_json` 保存收件時之完整信封（含原始包裝）；刪除登記之同一交易一併清為 NULL，否則 ADR Ledger 仍持有包裝、加密銷毀不完整（v0.1.9 實作漏清；migration 070 對既有已銷毀列補清）。
 - （v0.1.10）爭議保全於結案登記後六十日解除（05-console §8）；解除事件 `dispute_hold_released` 先寫入保管紀錄，才判斷可否刪除。
 - 爭議保全通知沿用 05 §4；**限期提出請求**（05 §7）沿用、不做前稿其餘補救機制。
@@ -250,3 +250,70 @@ HPKE（RFC 9180）base mode、single-shot：
 ### 7.11 驗證器解密 `/3`（v0.1.10 增補）
 
 驗證器（CLI `--escrow`／`--escrow-key`／`--escrow-export`，網頁「解密託管」）在本機解密，不上傳任何資料。可用組合：(1) `/3` 信封，或 `GET /v1/escrow/sealed/{record_hash}` 之回應，配代理商自鑰（owner 包裝）或部署者鑰（deployer 包裝）；(2) 釋出包 `escrow_release_package`，配申請人一次性私鑰（`openForRequester`，AAD 綁 `release_id`），內容層以 core `openEscrowCustodyContentOnly` 開啟。解出後以 `record_secret` 衍生鹽、重算 `record_hash` 必須等於標頭，並可匯出 04 §1 原文包（含鹽、不含 m）供一般驗證。`escrow.commitment`：同時提供該筆之證明包或證明書時比對 `escrow_sha256`（日誌項目與收據 03 §8，或證明書 `original_custody.escrow_sha256`）；信封之值由 `escrowSha256` 重算（取回回應帶 `received_wraps` 者以收件時包裝重組後重算，§7.3 第 6 項），釋出包無收件時包裝、只比對所載值。不符 ✗（結束碼 1）；未提供證明包或證明書為「未驗」；解不開結束碼 64。core 新增（純新增）：`checkEscrowCustodyContentShape`、`openEscrowCustodyContentOnly`。
+
+### 7.12 刪除規則收緊（v0.1.11 增補，2026-12-12）
+
+> 問題：v0.1.9 之刪除登記由租戶（代理商）呼叫，只要當下沒有爭議保全通知就立即銷毀 ADR Ledger 持有之全部包裝。代理商可在對造提出通知前，以 `other` 或 `retention_expiry` 搶先刪除，使原文永遠打不開——與「原文改由第三方保管、代理商無法毀證」之目的相反。本節為純增補：`adr-escrow/3`、紀錄、收據、日誌項目、STH、證明包、證明書格式皆不變；v0.1.11 之前已登記之刪除（含 `contract_end`／`other`）照舊有效、照舊呈現。
+
+#### 7.12.1 代理商不得觸發 ADR Ledger 端之銷毀
+
+| 項目 | 規則 |
+|---|---|
+| 舊端點 | `POST /v1/escrow/sealed/deletions` 對任何租戶、任何 `basis`（含缺漏）一律 **403 `deletion_not_permitted`**，不寫任何資料、不寫保管事件 |
+| 剩下的路徑 | 只有兩條，皆由營運者側執行：保存期滿（§7.12.2，`basis = retention_expiry`）、當事人本人之刪除請求（§7.12.3，`basis = data_subject_request`）。`contract_end`、`other` 不再接受 |
+| 資料庫閘門 | `escrow.wrap_destructions` 新增 INSERT 觸發器（防線之二，正確日期由服務端計算）：`basis` 只能是上述兩者；`retention_expiry` 須銷毀時點 ≥ 收件時點＋5 年；`data_subject_request` 之 `requested_by` 須為已驗身分、未被拒絕、列有該筆、且等待期已滿之請求。直接寫入不符者拒絕 |
+| 代理商本地 | 代理商仍得以 SDK `destroyOriginals` 刪自己本地那份（§7.12.5），不影響 ADR Ledger 端 |
+
+#### 7.12.2 保存期滿自動銷毀
+
+| 項目 | 規則 |
+|---|---|
+| 年限 | 每租戶一個契約保存年限，**最短 5 年**、預設 5 年、得設更長（≤ 100）。只有營運者依書面契約設定：`POST /v1/admin/tenants/{tenant_id}/escrow-retention {years, reason, contract_ref}`；低於 5 年 → 422 `retention_below_minimum`；每次變更寫租戶保管事件 `escrow_retention_changed`（`{before, after, minimum_years, reason_sha256, contract_ref_sha256}`）。`GET` 同路徑回傳現值與歷史 |
+| 適用年限 | 一筆紀錄適用 max(收件時有效之設定, 現行設定)：事後縮短不影響已收件之紀錄，延長則及於既有紀錄 |
+| 起算與屆滿 | 自收件日起算，以 Asia/Taipei 日曆日為準；民法第 120 條第 2 項始日不算入、第 121 條第 2 項以末年與起算日相當日之前一日為末日（無相當日者以該月末日為末日）。例：2026-12-12 收件、5 年 → 末日 2031-12-12 → **2031-12-13 00:00（台北）起**可銷毀 |
+| 執行 | 營運者排程（每日），不是租戶 API：CLI `escrow-retention run [--dry-run]`。每輪先寫入已屆期之爭議保全解除事件，再逐租戶處理已屆滿之紀錄：被爭議保全通知涵蓋者**跳過**並寫 `escrow_retention_skipped`（`{run_id, reason: "legal_hold", items[{record_hash, notice_id}]}`，同一（紀錄, 通知）只寫一次），保全解除後之下一輪再處理；其餘以 `basis = retention_expiry` 銷毀（同 §7.7：刪全部包裝與 `envelope_json`，保管事件 `escrow_wraps_destroyed` 另帶 `run_id`、`retention_years`，actor 為 operator）。每輪另留執行紀錄（筆數），乾跑不寫任何資料 |
+| 完成之宣告 | 同 §7.7：備份屆期前查詢與證明書一律標「備份屆期前不宣告完成」 |
+
+#### 7.12.3 個資當事人刪除請求（個資法第 3 條第 5 款、第 11 條第 3 項、第 4 項）
+
+只能由**當事人本人**向 ADR Ledger 提出。ADR Ledger 收不到原文，無從自行判斷某筆紀錄與誰有關；請求以 record_hash 指明紀錄（當事人可向代理商或證明書取得）。
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 1 受理 | 營運者 | 當事人以營運者公告之管道提出請求並提供身分文件；營運者 `POST /v1/admin/escrow/data-subject-requests {tenant_id, record_hashes[1..50], ground, identity_evidence_sha256}`。`ground ∈ article_11_3`（特定目的消失或期限屆滿）／`article_11_4`（違法蒐集、處理或利用）。ADR Ledger 只存身分文件之 SHA-256，不存文件、姓名或聯絡方式。回傳 `core`；此時不公開、不通知、不可執行 |
+| 2 驗身分 | 身分驗證人（營運者人員；Ed25519 公鑰以 `POST /v1/admin/escrow/dsr-verifiers` 登記，公開事件 `data_subject_verifier_registered`） | 人工核對身分文件後，以 `signing_input("escrow_dsr_identity", core)` 簽章送 `…/{request_id}/identity {verifier_id, signature}`。`core = {request_id, kind: "data_subject_erasure", tenant_id, record_hashes, ground, identity_evidence_sha256}`。**程式強制**：缺簽章、簽章不符、驗證人未登記、簽的是另一份 core → 409 `identity_not_verified`，請求停在 `identity_pending`，永遠不能執行 |
+| 3 公開與通知 | ADR Ledger | 簽章通過（冪等）即：公開釋出鏈寫 `data_subject_erasure_requested`（**只含** `request_id`、`record_hashes`、`verifier_id`、`wait_until`、`waiting_days`；不含租戶代碼、請求依據、任何個資）；租戶保管鏈寫同名事件（另帶 `ground`、`identity_evidence_sha256`、公開事件 seq），`parties`＝租戶 owner ∪ 紀錄所載 `vendor_id`／`deployer_id` ∪ 代理人所服務之一方——即通知租戶與紀錄所載相關方（後台可見） |
+| 4 公開等待期 | 任何看得見該紀錄之一方 | **30 日**：驗身分當日不算入，第 1 日為次日，第 30 日 24:00（台北）屆滿，`wait_until`＝第 31 日 00:00（台北）。期間內得依 05-console §4 提出爭議保全通知擋下 |
+| 5 拒絕（得） | 營運者 | `…/{request_id}/refusal {reason_code, reason}`：`retention_necessary`（個資法第 11 條第 3 項但書「因執行職務或業務所必須」；**只適用 `ground = article_11_3`**，第 4 項無此但書）、`identity_not_established`、`not_requesters_data`、`other`。理由全文只存營運者資料庫；公開事件 `data_subject_erasure_refused` 只含 `reason_code`，租戶保管事件另帶 `reason_sha256`。被拒之請求永不執行 |
+| 6 執行 | 營運者（每日排程同輪處理，或 `…/{request_id}/execute`） | 等待期未滿 → 409 `waiting_period`；未驗身分 → 409 `identity_not_verified`；已拒絕 → 409 `conflict`；任一筆被爭議保全涵蓋 → 409 `legal_hold`，租戶保管事件 `data_subject_erasure_held`（`{request_id, notice_ids, record_hashes}`，每一通知一次），保全解除後之下一輪再執行（整份請求一起，不部分執行）；否則以 `basis = data_subject_request`、`requested_by = request_id` 銷毀（§7.7），再寫公開事件 `data_subject_erasure_executed`（`{request_id, record_hashes}`） |
+
+- 查詢：`GET /v1/admin/escrow/data-subject-requests/{request_id}`：`status ∈ identity_pending / waiting / due / executed / refused`，附身分驗證、`wait_until`、受通知方、保全、拒絕、執行之紀錄。
+- 公開釋出鏈（§7.6）因此另含：`data_subject_verifier_registered`、`data_subject_erasure_requested`／`_refused`／`_executed`；同樣隨 `custody_head` 錨定、寫入公開鏡像。
+
+#### 7.12.4 不再接受部署者（企業客戶）包裝
+
+- 原文統一由第三方保管，不區分企業客戶：`/3` 信封出現 `deployer` 包裝 → 422 **`escrow_wrap_unsupported`**（`details.holders`），不寫入。
+- 格式不變：`deployer` 包裝之定義（§7.2）、core `sealEscrowCustody`／`openEscrowCustodyWithKey('deployer', …)`、跨語言向量 `sdks/testdata/escrow-custody.json` 全部保留；v0.1.11 之前收件之 `deployer` 包裝照舊取回、照舊可由驗證器以部署者鑰開啟（§7.11），收據之 `escrow_sha256` 照舊可重算。
+
+#### 7.12.5 SDK
+
+- `custody.deployerPublicKey`／`deployer_public_key`：設定即拒絕啟動（`RecordInputError`）。MCP 攔截器之 `ledger.custody` 同（經 SDK）。
+- `destroyOriginals(hashes)`／`destroy_originals(hashes)`：**只刪本地**——覆寫本地原文與 m、移除本地託管信封，指紋與收據保留；不向 ADR Ledger 發任何請求；尚無收據（未送達）之紀錄拒絕，以免託管副本未送達前即滅失。第二參數 `basis` 為相容保留、不再使用。回傳 `{destroyed, scope: "local", adr_escrow: "kept"}`。
+
+#### 7.12.6 錯誤碼與保管事件（新增）
+
+| 錯誤碼 | HTTP | 何時 |
+|---|---|---|
+| `deletion_not_permitted` | 403 | 租戶呼叫 `POST /v1/escrow/sealed/deletions` |
+| `retention_below_minimum` | 422 | 設定保存年限低於 5 年 |
+| `identity_not_verified` | 409 | 當事人請求未經身分驗證人簽章（或簽章不符） |
+| `waiting_period` | 409 | 30 日公開等待期未滿 |
+| `escrow_wrap_unsupported` | 422 | 送件之 `/3` 信封含 `deployer` 包裝 |
+
+| `event_type` | 鏈 | 何時 |
+|---|---|---|
+| `escrow_retention_changed` | 租戶 | 營運者變更保存年限 |
+| `escrow_retention_skipped` | 租戶 | 保存期滿但爭議保全中而跳過 |
+| `data_subject_erasure_requested`／`_held`／`_refused` | 租戶（`_held` 只在租戶鏈） | 當事人請求驗身分通過／執行時被保全擋下／被拒絕 |
+| `data_subject_verifier_registered`、`data_subject_erasure_requested`／`_refused`／`_executed` | 公開釋出鏈 | 同上；不含租戶代碼與個資 |
+

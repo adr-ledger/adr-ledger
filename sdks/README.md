@@ -312,10 +312,10 @@ IntentInput／ResultInput 新增雜湊欄位 `provider_request_id`、`provider_r
 
 | TS | Python | 說明 |
 |---|---|---|
-| `custody: { ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, deployerPublicKey?, operatorKeyId?, custodianKeyId? }` | `custody={"owner_public_key", "operator_public_key", "custodian_public_key", …}` | 皆為 base64url X25519 公鑰，在本地釘選（不向 ADR Ledger 取）；`operatorKeyId`／`custodianKeyId` 與公鑰不符、金鑰格式錯誤 → `open()` 拒絕啟動（`RecordInputError`）。ADR Ledger 層（operator）與保管方層公鑰可與 `GET /v1/public/escrow-layer-keys` 比對 |
+| `custody: { ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, operatorKeyId?, custodianKeyId? }` | `custody={"owner_public_key", "operator_public_key", "custodian_public_key", …}` | 皆為 base64url X25519 公鑰，在本地釘選（不向 ADR Ledger 取）；`operatorKeyId`／`custodianKeyId` 與公鑰不符、金鑰格式錯誤 → `open()` 拒絕啟動（`RecordInputError`）。v0.1.11 起不支援部署者包裝：設定 `deployerPublicKey`／`deployer_public_key` → `open()` 拒絕啟動（原文統一由第三方保管）。ADR Ledger 層（operator）與保管方層公鑰可與 `GET /v1/public/escrow-layer-keys` 比對 |
 | `includeRawInput?`（預設 **true**） | `include_raw_input=True` | intent 之 `input_summary` 原文另存於完整紀錄 `ext.input_summary`（雜湊欄位；隨原文託管；ADR Ledger 收不到明文）。false＝只留 `input_summary_hash` |
 | `custodyEnvelope(recordHash)` | `custody_envelope(record_hash)` | 該筆送出之 `/3` 信封 |
-| `destroyOriginals(hashes, basis)` | `destroy_originals(hashes, basis)` | 合法刪除：先請 ADR Ledger 刪包裝（爭議保全中 → `CustodyRequestError`，`error = "legal_hold"`，本地不動），成功後覆寫本地原文與 m；`exportOriginal` 之後拋出「已依刪除登記銷毀」，指紋與收據保留 |
+| `destroyOriginals(hashes)` | `destroy_originals(hashes)` | v0.1.11 起**只刪本地那份**：覆寫本地原文與 m、移除本地託管信封，`exportOriginal` 之後拋出「已銷毀」，指紋與收據保留；**不**向 ADR Ledger 請求、ADR Ledger 端之託管副本不受影響（代理商不得自行銷毀，見規格 06-escrow §7.12）。尚無收據（未送達）之紀錄拒絕。第二參數 `basis` 為相容保留、不再使用。回傳 `{destroyed, scope: "local", adr_escrow: "kept"}` |
 
 行為：每筆紀錄在寫入本地原文庫的**同一 SQLite 交易**內封裝 `/3`（新增表 `custody_envelopes`，兩語言同格式；原文庫格式字串不變），隨送件**同一請求**送出（`escrow`＋`escrow_sha256`），重試永遠送同一份位元組。收據必須含相同 `escrow_sha256`，且葉雜湊以含此欄之日誌項目重算，否則 `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 要求託管而本端未設 `custody` → 422 `escrow_required`（付款等 fail-closed 動作 `LedgerRejectedError`、不執行）。ADR Ledger 不可用時 fail-closed／fail-open 規則不變；佇列中紀錄連同密文稍後補送。
 
