@@ -79,8 +79,11 @@ adr-verify certificate.json --record ...                 # evidence certificate
 | 3 | Issued by ADR Ledger | Signatures on tree root and receipt; key on the built-in list or `--trust-key` | That the key really is ADR Ledger's (depends on the fingerprint you pinned) |
 | 4 | Point in time | RFC 3161 timestamp: the record existed "no later than" a time | When the event actually happened |
 | 5 | Unchangeable even by ADR Ledger | Log root included in the regional tree and anchored in Bitcoin via OpenTimestamps | That the content is true |
+| 6 | Per-action confirmation (v0.1.8; only when the intent declares one) | The plaintext declaration matches the confirmation in the original; amount, currency and counterparty on the confirmation screen equal the executed parameters (parameters are also bound by hash) | That the user actually saw the screen or who confirmed; **a UI confirmation is not an authorization**. Needs the original; without it the check is "not verified" and not counted |
 | + | Across bundles and public mirrors | Tree roots of the same log agree; same size with different roots is reported as "fork evidence" | Forks outside the files you supplied |
 | + | Three-record linkage | Result points to its intent with the same trace; the intent's configuration matches the configuration record | That no unsent step happened in between |
+
+When an original carries upstream request ids (`provider_request_id` / `provider_response_id`), the report lists them under "Upstream request ids" (JSON `upstream_ids`) so you can ask the model or platform provider for its logs. Neither ADR Ledger nor the verifier checks them with the provider; they only show the id had been recorded no later than the receipt time. They do not affect the verdict.
 
 A timestamp more than 2 minutes earlier than the tree root it stamps, or a Bitcoin block more than 2 hours earlier than the anchored record, fails as "anchor time earlier than the anchored record".
 

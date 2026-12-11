@@ -51,3 +51,21 @@ export class ReceiptInvalidError extends LedgerError {
     super(message);
   }
 }
+
+/**
+ * v0.1.8 逐筆確認（requireConfirmation）：使用者未確認——拒絕（rejected）、逾時（timeout）、確認回呼丟例外（error）、
+ * 確認內容與執行參數不符（mismatch）。動作**沒有執行**；intent（含確認結果）與 result_status "not_executed" 已照樣記錄。
+ * `intent`／`result` 為兩筆紀錄（原文庫寫入失敗等少數情形為 null）；`cause` 為回呼丟出之例外（outcome = error）。
+ */
+export class ActionNotConfirmedError extends LedgerError {
+  constructor(
+    message: string,
+    readonly outcome: 'rejected' | 'timeout' | 'error' | 'mismatch',
+    readonly intent: RecordHandle | null,
+    readonly result: RecordHandle | null,
+    readonly detail: string,
+    readonly cause?: unknown,
+  ) {
+    super(message);
+  }
+}

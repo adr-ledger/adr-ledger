@@ -41,7 +41,7 @@ Yes, but you must get all of it right: JCS canonicalization, a master secret and
 
 ## Does the SDK prove the AI did not lie? {#limits}
 
-No. ADR Ledger proves a record existed by a certain time and has not changed since; it does not prove the record faithfully reflects what the AI did. If the party running the SDK records something false at the source, you need a second channel (the [MCP interceptor](mcp.md), the business keeping fingerprints of its own settings) to cross-check.
+No. ADR Ledger proves a record existed by a certain time and has not changed since; it does not prove the record faithfully reflects what the AI did. If the party running the SDK records something false at the source, you need a second channel (the [MCP interceptor](mcp.md), the business keeping fingerprints of its own settings) to cross-check. The interceptor also runs in your own environment, so it makes forging harder but is not a third-party witness.
 
 ## Can I use records signed with the demo key? {#demo-key}
 

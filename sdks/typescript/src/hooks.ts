@@ -3,6 +3,7 @@
 import { FailClosedError } from './errors.js';
 import type { LedgerClient } from './client.js';
 import type { IntentInput, RecordHandle } from './types.js';
+import { withProviderIds } from './upstream.js';
 
 export interface RecordedActionOutcome<T> {
   value: T;
@@ -15,14 +16,17 @@ export interface RecordedActionOutcome<T> {
  *    (the action is NOT run);
  * 2. run(intentHandle, attestHeaders) — the action itself; pass the headers to the counterparty;
  * 3. recordResult(success | failure with the error message) — the action's own error is re-thrown.
+ *
+ * v0.1.8：`opts.providerResponse` ＝ 提出這個工具呼叫的模型回應物件（例 Anthropic `messages.create` 的回傳值）；
+ * 其請求編號自動記入 intent 之 provider_request_id／provider_response_id（intent 已自行給值者不覆蓋）。
  */
 export async function recordedAction<T>(
   client: LedgerClient,
   intent: IntentInput,
   run: (intent: RecordHandle, attestHeaders: Record<string, string>) => Promise<T>,
-  opts: { resultOf?: (value: T) => unknown } = {},
+  opts: { resultOf?: (value: T) => unknown; providerResponse?: unknown } = {},
 ): Promise<RecordedActionOutcome<T>> {
-  const ih = await client.recordIntent(intent);
+  const ih = await client.recordIntent(withProviderIds(intent, opts.providerResponse));
   let value: T;
   try {
     value = await run(ih, client.attestHeaders(ih));

@@ -11,3 +11,4 @@ export * from './custody.js';
 export * from './reconcile.js';
 export * from './escrow.js';
 export * from './certificate.js';
+export * from './confirmation.js';

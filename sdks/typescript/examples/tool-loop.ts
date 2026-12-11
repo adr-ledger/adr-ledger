@@ -9,7 +9,7 @@ import type { IntentInput } from '../src/types.js';
 export interface ToolUse { type: 'tool_use'; id: string; name: string; input: Record<string, unknown> }
 export interface TextBlock { type: 'text'; text: string }
 export interface ToolResult { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean }
-export interface ModelTurn { stop_reason: 'tool_use' | 'end_turn'; content: Array<ToolUse | TextBlock> }
+export interface ModelTurn { stop_reason: 'tool_use' | 'end_turn'; content: Array<ToolUse | TextBlock>; id?: string }
 export type Model = (messages: Array<{ role: 'user' | 'assistant'; content: unknown }>) => Promise<ModelTurn>;
 
 /** Per-tool recording policy: plaintext classification the deployer decides once. */
@@ -54,6 +54,9 @@ export class RecordedToolLoop {
               session_id: sessionId,
             },
             (_h, headers) => impl(b.input, headers),
+            // v0.1.8：提出此工具呼叫的模型回應；Anthropic／OpenAI SDK 的回應帶 _request_id（request-id 標頭）與 id，
+            // 記入 intent 雜湊欄位 provider_request_id／provider_response_id，供日後與上游紀錄比對
+            { providerResponse: out },
           );
           results.push({ type: 'tool_result', tool_use_id: b.id, content: JSON.stringify(value) });
         } catch (e) {

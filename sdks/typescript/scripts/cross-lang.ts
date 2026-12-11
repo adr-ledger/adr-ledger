@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deriveSalt, fromHex, reconcileTag, sha256Hex, toB64url, utf8 } from '@adr-ledger/core';
-import { contentHash, esNumberString, LedgerClient, SDK_VERSION, type RecordHandle } from '../src/index.js';
+import { contentHash, esNumberString, LedgerClient, providerRequestIds, requireConfirmation, SDK_VERSION, type RecordHandle } from '../src/index.js';
+import { canonicalHash, confirmationBinding } from '@adr-ledger/core';
 import { OriginalStore } from '../src/store.js';
 
 /** Fixed tenant reconcile key of the fixture (also in the output as reconcile.key_hex). */
@@ -141,6 +142,32 @@ export async function buildCrossLang(): Promise<Record<string, unknown>> {
         platform: { platform_name: 'aws-bedrock-agents', platform_agent_id: 'AGENT0EXAMPLE', platform_agent_version: '4', model_id: 'example.model-v2:0' },
       },
     },
+    // ---- v0.1.8 (2026-12-11, appended; earlier rows unchanged) ---------------------------------------------
+    // 上游請求編號（雜湊欄位）：intent 自 providerResponse 取、result 自行給
+    {
+      op: 'intent',
+      input: { action_class: 'external_api', risk_tier: 1, human_in_loop: 'none', approval_kind: 'none', tool_name: 'lookup_order', parameters: { order_id: 'O-88' } },
+      provider_response: { id: 'msg_01XYZ', _request_id: 'req_011CafeXYZ', type: 'message' },
+    },
+    { op: 'result', intent_op: 11, input: { result_status: 'success', result: { ok: true }, provider_request_id: 'shop-req-7' } },
+    // 逐筆確認：通過（order，fail-open → 執行）、拒絕（delete，fail-closed，ADR Ledger 不可用）、畫面金額不符（order）
+    {
+      op: 'confirm',
+      input: { action_class: 'order', risk_tier: 2, tool_name: 'book_ticket', parameters: { train: '0123', seats: 2, fare_each: 700.5, from: '台北' }, amount: '1401', currency: 'TWD', counterparty: 'THSR', trace_id: 'toolu_book_1' },
+      decision: { approved: true, confirmer_id: 'user-77', method: 'in_app_dialog' },
+      summary: '訂 12/20 台北→台中高鐵 2 張',
+      run_value: { pnr: 'PNR-9' },
+    },
+    {
+      op: 'confirm',
+      input: { action_class: 'delete', risk_tier: 3, tool_name: 'delete_account', parameters: { customer_ref: 'C-1029' }, counterparty: 'C-1029', trace_id: 'toolu_del_1' },
+      decision: { approved: false, method: 'chat_reply' },
+    },
+    {
+      op: 'confirm',
+      input: { action_class: 'order', risk_tier: 2, tool_name: 'book_ticket', parameters: { train: '0456', seats: 1 }, amount: '700', currency: 'TWD', counterparty: 'THSR' },
+      decision: { approved: true, shown: { amount: '70', currency: 'TWD', counterparty: 'THSR', summary: '訂 1 張' } },
+    },
   ];
 
   const dir = mkdtempSync(join(tmpdir(), 'adrl-xlang-'));
@@ -172,16 +199,25 @@ export async function buildCrossLang(): Promise<Record<string, unknown>> {
       let h: RecordHandle;
       if (o.op === 'config') h = await c.recordConfig(inp);
       else if (o.op === 'platform_config') h = await c.recordPlatformConfig(inp);
+      else if (o.op === 'intent' && o.provider_response) h = (await recordedActionIntent(c, inp, o.provider_response));
       else if (o.op === 'intent') h = await c.recordIntent(inp);
+      else if (o.op === 'confirm') {
+        const d = o.decision as Record<string, unknown>;
+        h = (await requireConfirmation(c, inp, async () => o.run_value ?? null, { confirm: () => d as never, ...(o.summary ? { summary: o.summary as string } : {}) })).intent;
+      }
       else if (o.op === 'result') h = await c.recordResult(handles[o.intent_op as number] ?? errHandle(o.intent_op as number), inp);
       else if (o.op === 'heartbeat') h = await c.recordHeartbeat();
       else h = await c.recordIncidentNotice(inp);
       handles.push(h);
       errors.push(null);
     } catch (e: any) {
-      handles.push(e.handle ?? null);
+      handles.push(e.handle ?? e.intent ?? null);
       errors.push(e.constructor.name);
     }
+  }
+  async function recordedActionIntent(cl: LedgerClient, inp: any, resp: unknown): Promise<RecordHandle> {
+    // 只記 intent（同 recordedAction 之 providerResponse 規則：intent 未給者自回應補上）
+    return cl.recordIntent({ ...inp, ...providerRequestIds(resp) });
   }
   function errHandle(k: number): RecordHandle {
     throw new Error(`op ${k} has no handle`);
@@ -228,6 +264,17 @@ export async function buildCrossLang(): Promise<Record<string, unknown>> {
       ],
     },
     events: events.filter((e) => e.type === 'platform_version_unrecorded').map((e) => e.type),
+    // v0.1.8：上游請求編號擷取（JSON 形狀；Python 以 dict 重放）、確認綁定
+    provider_ids: [
+      { input: { id: 'msg_01XYZ', _request_id: 'req_011CafeXYZ' }, ids: providerRequestIds({ id: 'msg_01XYZ', _request_id: 'req_011CafeXYZ' }) },
+      { input: { $metadata: { requestId: 'aws-req-1' }, output: {} }, ids: providerRequestIds({ $metadata: { requestId: 'aws-req-1' }, output: {} }) },
+      { input: { ResponseMetadata: { RequestId: 'boto-req-1' } }, ids: providerRequestIds({ ResponseMetadata: { RequestId: 'boto-req-1' } }) },
+      { input: { id: 42 }, ids: providerRequestIds({ id: 42 }) },
+    ],
+    confirmation_bindings: [
+      { input: { action_class: 'payment', tool_name: 'book_ticket', amount: '1401', currency: 'TWD', counterparty: 'Cafe\u0301', parameters: { b: [1, '0.5'], a: 'é' } } },
+      { input: { action_class: 'delete', tool_name: 'x', amount: 500, endpoint: 'https://api.example.com/v1/a', parameters: 'raw string' } },
+    ].map((x) => ({ ...x, binding: confirmationBinding(x.input), hash: canonicalHash(confirmationBinding(x.input)) })),
     content_hashes: [
       { input: 'hello', hash: contentHash('hello') },
       { input: 'Café', hash: contentHash('Café') },

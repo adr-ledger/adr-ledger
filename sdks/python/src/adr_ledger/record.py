@@ -14,7 +14,8 @@ from .errors import RecordInputError
 ALL_PLAINTEXT_NAMES: Set[str] = set()
 for _ph in PHASES:
     ALL_PLAINTEXT_NAMES.update(PHASE_SCHEMAS[_ph]["properties"].keys())
-_RESERVED_HASHED = {"$c"}
+# v0.1.8: user_confirm_hash is reserved for the v2 user-side receipt (spec 01 §7.4; not enabled) and may not appear in a record
+_RESERVED_HASHED = {"$c", "user_confirm_hash"}
 
 
 def plaintext_fields(phase: str) -> Set[str]:

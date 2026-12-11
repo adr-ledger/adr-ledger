@@ -98,6 +98,7 @@ node dist/adr-verify.mjs examples/demo/*.json --trust-key $FP \
 | 3 | ADR Ledger 簽發 | STH、收據之 ADR Ledger 簽章；收據與日誌項目一致；**金鑰在內建清單或 `--trust-key`（必要項）** | 以使用者指定指紋釘選時，結論只在指紋確為 ADR Ledger 公開者時成立；ADR Ledger 自填時間 |
 | 4 | 時間點 | RFC 3161 時戳：不晚於 | 事件實際時間 |
 | 5 | 連 ADR Ledger 都改不了 | log_head 併入區域總樹（本工具自驗）＋ OTS 比特幣錨定 | 內容為真 |
+| 6 | 逐筆確認（v0.1.8，`src/confirmation.ts`；只在 intent 申報 `approval_kind = ui_confirmation` 或 `error_correction_offered = confirm_step`，或原文有 `confirmation_*` 時） | `confirm.declared`：明文申報與原文確認結果相符；`confirm.binding`：`confirmation_content_hash`、`confirmation_binding_hash` 重算相符，確認畫面所列金額、幣別、對象與執行參數相同（申報已確認而不符 → ✗）。需原文；未提出時未驗、**不列必要項** | 使用者確實看過畫面、確認者身分；介面確認不等於授權 |
 | ＋ | 跨證明包與公開鏡像比對 | 同 log 各證明包之 ADR Ledger 簽 STH 同大小同根、不同大小以一致性證明相連；鏡像之區域總樹根與證明包相同。同大小不同根 → ✗「ADR Ledger 分叉證據」；無一致性證明相連 → 必要項未驗 | 未出現在本次檔案中的分叉 |
 | ＋ | 證明書 ADR Ledger 簽發／調閱歷程鏈頭錨定 | 證明書 ADR Ledger 簽章、`content_hash`、金鑰釘選；`custody.anchored_head` 之 custody_head 葉 → 區域總樹根 → 區域根時戳／OTS，並核對鏈頭與調閱歷程 | 鏈頭之後的事件 |
 | ＋ | 設定／輸入／輸出串接 | result.`intent_hash` 指向 intent、同 `trace_id`、intent 引用之 `config_hash` 與設定雜湊欄位（`system_prompt_hash`、`policy_doc_hash`、`tool_manifest_hash`、`capture_policy_hash`）與 config 紀錄一致 | 中間無未送交步驟 |
@@ -109,6 +110,8 @@ node dist/adr-verify.mjs examples/demo/*.json --trust-key $FP \
 檢查 1 之明文欄位為雙向比對：送件之每欄須在原文同值，原文中該 phase 之每個明文欄位（`plaintextFieldsOf(phase)`）也須出現在送件。
 
 結論三態：任一 ✗ → **不一致**；否則任一必要項未驗 → **無法驗證**；否則 **一致**。檢查 4、5 預設不列為必要（`--strict` 則必要），未驗時結論會寫明「不及於時間點與錨定」。「未驗」永不算通過。
+
+**上游請求編號**（v0.1.8；不影響結論）：通過檢查 1 之原文載有 `provider_request_id`／`provider_response_id` 時，報告另列（JSON `upstream_ids`：紀錄、收件時間、`model_provider`、編號），供持有人向模型或平台供應商調閱比對。ADR Ledger 與本工具都不向上游查證，只表示此編號不晚於收件時間已被記錄。
 
 ## TSA／OTS 驗證介面（12-08 接上錨定元件）
 

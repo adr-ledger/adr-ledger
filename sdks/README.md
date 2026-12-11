@@ -241,3 +241,65 @@ client.escrow_pending(); client.flush_escrow(); client.export_escrow(h); client.
 解密（部署者端）：TS `openEscrow(secretKey, envelope)`（`packages/core`，瀏覽器可用）→ `.original` 即 04 §1 原文包；CLI `npx tsx tools/escrow/cli.mts keygen|download|open`；Python `python -m adr_ledger.escrow keygen|open`。
 
 測試：`python/tests/test_escrow.py`（RFC 9180 A.1.1 向量、竄改、TS↔Python 互通、CLI；填充邊界與 /2 互封互解）、`test_escrow_conflict.py`（409 比對各分支）、`escrow-leak.test.ts`。
+
+## 11. 高風險動作逐筆確認、上游請求編號（v0.1.8，2026-12-11；只新增，不改上列凍結介面）
+
+規格：`docs/spec/01-record.md` §7、§8。兩語言行為與 `sdks/testdata/cross-lang.json`（`confirm` 操作、帶上游請求編號之 intent／result、`provider_ids`、`confirmation_bindings`）逐位元一致；既有列不變。
+
+### 11.1 逐筆確認：`requireConfirmation`／`require_confirmation`
+
+```ts
+import { requireConfirmation, ActionNotConfirmedError, FailClosedError } from '@adr-ledger/sdk';
+
+try {
+  const { value, intent, result, confirmation } = await requireConfirmation(
+    client,
+    { action_class: 'payment', risk_tier: 3, tool_name: 'book_ticket', parameters, amount: '1400', currency: 'TWD', counterparty: 'THSR', trace_id },
+    async (handle, attestHeaders, confirmed) => api.book(confirmed.parameters, attestHeaders),  // 以「已確認的參數」執行
+    {
+      confirm: async (req) => {            // 你的確認畫面：顯示 req.content（金額、幣別、對象、工具、摘要），等使用者按
+        const ok = await ui.ask(req.content);
+        return { approved: ok, confirmer_id: user.id, method: 'in_app_dialog' };   // 或直接回 true／false
+      },
+      summary: '訂 12/20 台北→台中 2 張',   // 選：顯示用一句話
+      actionClasses: ['payment', 'order', 'delete'],  // 預設；客戶可改
+      timeoutMs: 120_000,                  // 預設；逾時＝未確認
+      providerResponse: msg,               // 選：提出此動作的模型回應，請求編號記入 intent（§11.2）
+    },
+  );
+} catch (e) {
+  if (e instanceof ActionNotConfirmedError) { /* 未確認：沒有執行；e.outcome = rejected | timeout | error | mismatch */ }
+  else if (e instanceof FailClosedError) { /* 已確認但 ADR Ledger 不可用：付款／刪除照 fail-closed 擋下，沒有執行 */ }
+  else throw e;
+}
+```
+
+```python
+from adr_ledger import require_confirmation, ActionNotConfirmedError, FailClosedError
+
+out = require_confirmation(
+    client, lambda h, headers, confirmed: api.book(confirmed["parameters"], headers),
+    confirm=lambda req: {"approved": ui.ask(req["content"]), "confirmer_id": user_id, "method": "in_app_dialog"},
+    summary="訂 12/20 台北→台中 2 張", timeout=120.0, provider_response=msg,
+    action_class="payment", risk_tier=3, tool_name="book_ticket", parameters=params, amount="1400", currency="TWD",
+    counterparty="THSR", trace_id=trace_id,
+)   # out.value / out.intent / out.result / out.confirmation
+```
+
+| 規則 | 說明 |
+|---|---|
+| 需確認類別 | `actionClasses`／`action_classes`，預設 `payment`、`order`、`delete`。不在其中者不呼叫回呼，等同 `recordedAction`（須自行給 `human_in_loop`、`approval_kind`；回傳 `confirmation: null`） |
+| 綁定 | 呼叫回呼前，以實際參數（數字已依 §7 轉換之深拷貝）算 `confirmationBinding` 與其雜湊；回呼之 `request.content` 即由此產生。回呼可以 `shown` 回傳實際顯示內容；金額、幣別、對象必須顯示且同值，否則 `mismatch`。等候期間參數被改（綁定重算不同）亦為 `mismatch` |
+| 確認通過 | 明文 `human_in_loop: approved_this_action`、`approval_kind: ui_confirmation`（給 `authz_grant` 者保留）、`error_correction_offered: confirm_step`；雜湊欄位 `confirmation_*`（不寫入 `approval` 授權欄位）；`run` 收到 `confirmed.parameters`（TS 為唯讀凍結物件），紀錄之 `parameters` 即此快照 |
+| 未確認（拒絕、逾時、回呼丟例外、回傳格式錯、內容不符） | **不執行**；記 intent（明文 `approval_kind: none`、`error_correction_offered: confirm_step`；拒絕與不符 `human_in_loop: human_present`，逾時與例外 `none`）＋ result `not_executed`（`error: "confirmation_<outcome>"`），拋 `ActionNotConfirmedError`（`outcome`、`intent`、`result`、`detail`、`cause`） |
+| ADR Ledger 不可用 | 確認通過後之 intent 照 fail 策略：付款／刪除拋 `FailClosedError`，`run` 不執行；未確認者仍拋 `ActionNotConfirmedError`（intent 已入佇列） |
+| 輸入錯誤 | 需確認類別給 `approval_kind: pre_approved_batch`、`fields` 內含 `confirmation_*`、參數無法正規化 → `RecordInputError`，回呼不會被呼叫 |
+| 逾時 | TS `timeoutMs`（毫秒）、Python `timeout`（秒），預設 120 秒。Python 回呼在獨立執行緒中執行，逾時後該執行緒仍會跑完，但結果不採用 |
+
+保留名稱（spec 01 §7.4，v2 使用者端收據預留、**未啟用**）：`approval_kind` 值 `adr_widget_confirmation`、`phase` 值 `user_confirm` 不在現行列舉（SDK 驗證即 `RecordInputError`）；雜湊欄位名 `user_confirm_hash` 不得出現於 `fields`／完整紀錄（`RecordInputError`）。確認內容之鍵名與 `confirmation_content_hash` 算法即 v2 `user_confirm_hash` 預定沿用者。
+
+其他匯出：`DEFAULT_CONFIRM_ACTION_CLASSES`、`DEFAULT_CONFIRM_TIMEOUT_MS`、型別 `ConfirmCallback`／`ConfirmationRequest`／`ConfirmationDecision`／`ConfirmationRecord`／`ConfirmedRun`／`ConfirmedActionOutcome`／`ConfirmableIntentInput`／`RequireConfirmationOptions`；`LedgerClient.currentTime()`／`current_time()`（SDK 時鐘，確認時間以此記）。Python 另匯出 `confirmation_binding`、`confirmation_content_problems`、`canonical_hash`（對應 core）。範例：`examples/confirm-booking/`（AI 訂票代理人；`--answer yes|no|edited|timeout`）。測試：`typescript/test/confirm.test.ts`、`python/tests/test_confirm.py`（含故障注入：拒絕、逾時、回呼例外、畫面金額不符、未顯示對象、等候期間參數被改、ADR Ledger 不可用時付款仍擋下）。
+
+### 11.2 上游請求編號
+
+IntentInput／ResultInput 新增雜湊欄位 `provider_request_id`、`provider_response_id`（非空字串、≤ 512 字元；型別錯誤 → `RecordInputError`）。`providerRequestIds(response)`／`provider_request_ids(response)` 依序取 `_request_id`（`@anthropic-ai/sdk`、`openai` 兩家 SDK 掛在回應上的 request-id／x-request-id 標頭）→ `$metadata.requestId`（AWS SDK v3）→ `ResponseMetadata.RequestId`（boto3）→ `request_id`／`requestId`；`provider_response_id` 取回應本文之字串 `id`。`recordedAction(client, intent, run, { providerResponse })`／`recorded_action(..., provider_response=msg)` 與 `requireConfirmation` 之同名選項自動記入 intent（intent 已自行給值者不覆蓋）。ADR Ledger 不收明文、不向上游查證；驗證器於原文通過時列出（報告 `upstream_ids`）。範例：`examples/anthropic-tool-use`、`examples/python-anthropic`、`typescript/examples/tool-loop.ts`。OpenAI Agents SDK 之工具 `execute` 拿不到原始回應物件，需自行於模型呼叫處取 `_request_id` 後以 `provider_request_id` 帶入。

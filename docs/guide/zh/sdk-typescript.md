@@ -91,6 +91,36 @@ try {
 
 > [!note] fail-closed 只在 ADR Ledger 無法寫入紀錄時發生，目的是避免出現沒有存證的動作，不是審查動作內容：ADR Ledger 只記錄與證明，不決定 AI 能不能做某件事，不做放行／拒絕判斷，也不提供 AI 行為政策。詳見 [fail-closed 與 fail-open](failure-modes.md#defaults)。
 
+### requireConfirmation：高風險動作先請使用者逐筆確認 {#confirmation}
+
+付款、訂購、刪除等動作（預設 `payment`、`order`、`delete`，可改），AI 執行前先呼叫你提供的確認回呼；確認紀錄寫入動作前紀錄，驗證器與證明書據以呈現「是否經逐筆確認、怎麼確認、確認的內容和執行的參數是否一致」。
+
+```ts
+import { requireConfirmation, ActionNotConfirmedError, FailClosedError } from '@adr-ledger/sdk';
+
+try {
+  await requireConfirmation(
+    client,
+    { action_class: 'payment', risk_tier: 3, tool_name: 'book_ticket', parameters, amount: '1400', currency: 'TWD', counterparty: 'THSR', trace_id },
+    async (handle, attestHeaders, confirmed) => api.book(confirmed.parameters, attestHeaders), // 用「已確認的參數」執行
+    { confirm: async (req) => ({ approved: await ui.ask(req.content), confirmer_id: user.id, method: 'in_app_dialog' }) },
+  );
+} catch (e) {
+  if (e instanceof ActionNotConfirmedError) { /* 使用者沒確認（拒絕、逾時、出錯、內容不符）：沒有執行，已照樣記錄 */ }
+  else if (e instanceof FailClosedError) { /* 已確認，但 ADR Ledger 不可用：付款照樣擋下 */ }
+  else throw e;
+}
+```
+
+- SDK 依**實際要執行的參數**產生確認內容（`req.content`：金額、幣別、對象、工具、摘要）並以雜湊綁定；畫面另行排版時以 `shown` 回傳實際顯示內容。金額、幣別、對象必須顯示且相同；等候確認期間參數被改也算不符。不符就不執行。
+- 確認通過：明文申報 `approval_kind: ui_confirmation`、`human_in_loop: approved_this_action`、`error_correction_offered: confirm_step`，確認細節（方式、時間、畫面內容、綁定雜湊）只在雜湊欄位 `confirmation_*`。
+- **介面確認不等於授權**：確認紀錄不寫入授權欄位（`approval`），證明書也不會把它說成授權。另有授權伺服器核發的 grant 時給 `approval_kind: 'authz_grant'`，SDK 保留。
+- 選項：`actionClasses`、`timeoutMs`（預設 120000）、`method`、`summary`、`providerResponse`。範例：`examples/confirm-booking/`。
+
+### 上游請求編號 {#provider-request-id}
+
+動作前／後紀錄可帶 `provider_request_id`、`provider_response_id`（雜湊欄位）：上游模型或平台 API 回傳的請求編號，出事時可與上游自己的紀錄交叉比對。`providerRequestIds(response)` 會從 Anthropic／OpenAI SDK 回應的 `_request_id`、AWS 的 `$metadata.requestId`、回應本文的 `id` 取出；`recordedAction` 與 `requireConfirmation` 給 `providerResponse: msg` 即自動記入。ADR Ledger 不向上游查證，只固定此編號不晚於收件時間已被記錄。
+
 ## 輸入欄位 {#inputs}
 
 輸入欄位名一律用規格欄位名（snake_case），TypeScript 與 Python 相同。「去向」欄說明這個值送給 ADR Ledger（明文）或只進指紋（雜湊）。
@@ -110,6 +140,7 @@ try {
 | `approval` | 雜湊 | `{approver_id, approval_method, approval_time, approval_token_hash, grant_ref, authz_server_id, grant_scope_hash}` |
 | `input_summary` 或 `input_summary_hash` | 雜湊 | 給原文時 SDK 算雜湊，原文不入紀錄 |
 | `trace_id` `session_id` `parent_action_seq` `pre_state_hash` | 雜湊 | 建議 `trace_id` 用模型的 tool call id |
+| `provider_request_id` `provider_response_id` | 雜湊 | 上游請求編號（v0.1.8），見[上游請求編號](#provider-request-id) |
 | `fields` | 雜湊 | 規格中其他雜湊欄位（例如 `guardrail_verdicts`） |
 | `ext` | 雜湊 | 你自訂的任何資料 |
 
@@ -166,6 +197,7 @@ try {
 | `StoreWriteError` | 本機原文庫寫不進去 | 什麼都沒送出；修好磁碟或權限再重試。不論 fail 策略都會拋 |
 | `RecordInputError` | 輸入不合規格 | 修正輸入；什麼都沒寫、沒送 |
 | `ReceiptInvalidError` | 只由 `fetchProofBundle` 拋出 | 證明不一致，保留檔案並聯絡我們 |
+| `ActionNotConfirmedError`（`outcome: 'rejected' \| 'timeout' \| 'error' \| 'mismatch'`） | `requireConfirmation`：使用者沒有確認 | 動作**沒有執行**，紀錄已照樣寫入；告訴使用者沒有執行 |
 
 詳見[錯誤碼](errors.md)與 [fail-closed 與 fail-open](failure-modes.md)。
 

@@ -251,6 +251,103 @@
           "model_id": "example.model-v2:0"
         }
       }
+    },
+    {
+      "op": "intent",
+      "input": {
+        "action_class": "external_api",
+        "risk_tier": 1,
+        "human_in_loop": "none",
+        "approval_kind": "none",
+        "tool_name": "lookup_order",
+        "parameters": {
+          "order_id": "O-88"
+        }
+      },
+      "provider_response": {
+        "id": "msg_01XYZ",
+        "_request_id": "req_011CafeXYZ",
+        "type": "message"
+      }
+    },
+    {
+      "op": "result",
+      "intent_op": 11,
+      "input": {
+        "result_status": "success",
+        "result": {
+          "ok": true
+        },
+        "provider_request_id": "shop-req-7"
+      }
+    },
+    {
+      "op": "confirm",
+      "input": {
+        "action_class": "order",
+        "risk_tier": 2,
+        "tool_name": "book_ticket",
+        "parameters": {
+          "train": "0123",
+          "seats": 2,
+          "fare_each": 700.5,
+          "from": "台北"
+        },
+        "amount": "1401",
+        "currency": "TWD",
+        "counterparty": "THSR",
+        "trace_id": "toolu_book_1"
+      },
+      "decision": {
+        "approved": true,
+        "confirmer_id": "user-77",
+        "method": "in_app_dialog"
+      },
+      "summary": "訂 12/20 台北→台中高鐵 2 張",
+      "run_value": {
+        "pnr": "PNR-9"
+      }
+    },
+    {
+      "op": "confirm",
+      "input": {
+        "action_class": "delete",
+        "risk_tier": 3,
+        "tool_name": "delete_account",
+        "parameters": {
+          "customer_ref": "C-1029"
+        },
+        "counterparty": "C-1029",
+        "trace_id": "toolu_del_1"
+      },
+      "decision": {
+        "approved": false,
+        "method": "chat_reply"
+      }
+    },
+    {
+      "op": "confirm",
+      "input": {
+        "action_class": "order",
+        "risk_tier": 2,
+        "tool_name": "book_ticket",
+        "parameters": {
+          "train": "0456",
+          "seats": 1
+        },
+        "amount": "700",
+        "currency": "TWD",
+        "counterparty": "THSR"
+      },
+      "decision": {
+        "approved": true,
+        "shown": {
+          "amount": "70",
+          "currency": "TWD",
+          "counterparty": "THSR",
+          "summary": "訂 1 張"
+        }
+      }
     }
   ],
   "errors": [
@@ -264,7 +361,12 @@
     null,
     null,
     null,
-    null
+    null,
+    null,
+    null,
+    null,
+    "ActionNotConfirmedError",
+    "ActionNotConfirmedError"
   ],
   "rows": [
     {
@@ -506,6 +608,166 @@
         "value": "Sp8wyq8Y9wO6aTYAgC9WkJNaOMlg4WDvbIgpzKostHYcexsJapkA29sBJbcwqS1pHft7gMyDAWM7P6h5a-AAAg"
       },
       "status": "pending"
+    },
+    {
+      "phase": "intent",
+      "action_class": "external_api",
+      "prev_hash": "a30614202010cf00aa1644c3262761700b4d051a10dd5198dfdc6da4e102b564",
+      "record_hash": "efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58",
+      "full_record": "{\"action_class\":\"external_api\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"human_in_loop\":\"none\",\"model_id\":\"example.model-v1:0\",\"model_provider\":\"example\",\"parameters\":{\"order_id\":\"O-88\"},\"phase\":\"intent\",\"prev_hash\":\"a30614202010cf00aa1644c3262761700b4d051a10dd5198dfdc6da4e102b564\",\"provider_request_id\":\"req_011CafeXYZ\",\"provider_response_id\":\"msg_01XYZ\",\"risk_tier\":1,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"system_prompt_hash\":\"55931e41ddb441f30730fde9767a6c8439e1838feb9584b8b51d5e9dac00ab0c\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\",\"tool_name\":\"lookup_order\"}",
+      "salt_b64url": "HLFm9jiCBxIZ9Xu6F0jE8aB6xH5slqCpNch1hA1r4Q0",
+      "submission": "{\"action_class\":\"external_api\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"human_in_loop\":\"none\",\"phase\":\"intent\",\"prev_hash\":\"a30614202010cf00aa1644c3262761700b4d051a10dd5198dfdc6da4e102b564\",\"record_hash\":\"efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58\",\"risk_tier\":1,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "bwCH_Y8sqkPUwcUhwelgCKFriYIu7ejH89LWiAah22I5IDSnWgJ4EDgUy5Nm0Q2mT4a_t-5NIrKiG4Hn4RbOBg"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "nA5Z7ET4MqEu7oWMLiVMUzm1B7N1qKRkZh6ohIkfbUKIyXqm4DDpoNkEu8SZyJ53nz96l0vuIbTCiwgAwzeKDQ"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "result",
+      "action_class": "external_api",
+      "prev_hash": "efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58",
+      "record_hash": "ded8552f963c3638a8df54478e7758418ca4115407458c6cdd2ceeedc8bd11bd",
+      "full_record": "{\"action_class\":\"external_api\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"ext\":{\"result_payload\":{\"ok\":true}},\"home_region\":\"tw\",\"intent_hash\":\"efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58\",\"phase\":\"result\",\"prev_hash\":\"efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58\",\"provider_request_id\":\"shop-req-7\",\"result_payload_hash\":\"4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93\",\"result_status\":\"success\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "salt_b64url": "-Ri58P0fJJlggIMb_Swtn8nsLghtDQEV-bmCH3zmCFQ",
+      "submission": "{\"action_class\":\"external_api\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"intent_hash\":\"efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58\",\"phase\":\"result\",\"prev_hash\":\"efb66086b9da723e9bc211beaa890c6185ceb2f69070519743afb4d98d62be58\",\"record_hash\":\"ded8552f963c3638a8df54478e7758418ca4115407458c6cdd2ceeedc8bd11bd\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "SuSWBND-tSTcNQNleidk5s6e9Wv0ffD4uxdyqicZa0NX8mMNxNvo25KvGiKvHVXdTj_SuERRyBj-Iwh1haEQDg"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "Z7E8JHCv95DIi2cW3DAe-T_KetB_JTszd3fX3r_Y9DkE4h1UmaoLoN-XF0gqzoARL-cl3BySVA_XzXqy06nIDg"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "intent",
+      "action_class": "order",
+      "prev_hash": "ded8552f963c3638a8df54478e7758418ca4115407458c6cdd2ceeedc8bd11bd",
+      "record_hash": "361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340",
+      "full_record": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"amount\":\"1401\",\"approval_kind\":\"ui_confirmation\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"confirmation_binding_hash\":\"48dfac82fda5b84174192744e817007ddfeda27cc7384164bc6432bc18424989\",\"confirmation_content\":{\"action_class\":\"order\",\"amount\":\"1401\",\"counterparty\":\"THSR\",\"currency\":\"TWD\",\"summary\":\"訂 12/20 台北→台中高鐵 2 張\",\"tool_name\":\"book_ticket\"},\"confirmation_content_hash\":\"c27e1caa540e42ed2ca692f6b0f2dc63b9449bff0091469f04979f79a3cf046e\",\"confirmation_method\":\"in_app_dialog\",\"confirmation_outcome\":\"approved\",\"confirmation_requested_at\":\"2026-12-08T02:00:00.000Z\",\"confirmation_time\":\"2026-12-08T02:00:00.000Z\",\"confirmer_id\":\"user-77\",\"counterparty\":\"THSR\",\"currency\":\"TWD\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"approved_this_action\",\"model_id\":\"example.model-v1:0\",\"model_provider\":\"example\",\"parameters\":{\"fare_each\":\"700.5\",\"from\":\"台北\",\"seats\":2,\"train\":\"0123\"},\"phase\":\"intent\",\"prev_hash\":\"ded8552f963c3638a8df54478e7758418ca4115407458c6cdd2ceeedc8bd11bd\",\"risk_tier\":2,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"system_prompt_hash\":\"55931e41ddb441f30730fde9767a6c8439e1838feb9584b8b51d5e9dac00ab0c\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\",\"tool_name\":\"book_ticket\",\"trace_id\":\"toolu_book_1\"}",
+      "salt_b64url": "U5qjiFsOtFW7ZHgQXE-KZ77Q1qeKz62HF-CpRl-Tu2s",
+      "submission": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"ui_confirmation\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"approved_this_action\",\"phase\":\"intent\",\"prev_hash\":\"ded8552f963c3638a8df54478e7758418ca4115407458c6cdd2ceeedc8bd11bd\",\"record_hash\":\"361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340\",\"risk_tier\":2,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "jmTG8FjIv62EYt0jXV9yXheU7L2_ujeypevMZ8Tz3t3_lJ7wifEKAOK5Phs-cRAQHuk349WtMoR_KmSE_l5UAA"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "LtU6VnKeP2m5eYQjGVQGNbl9drPaPl6QdjAcLwkFiisEMxyxcws7kD9M1mfEFfTlJqrUKO4ovgOLGZeWeCpDDw"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "result",
+      "action_class": "order",
+      "prev_hash": "361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340",
+      "record_hash": "a4c701f6caf777c8695fbaf9abf84cf2fcb1833424bbfb09b407cd61683687aa",
+      "full_record": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"ext\":{\"result_payload\":{\"pnr\":\"PNR-9\"}},\"home_region\":\"tw\",\"intent_hash\":\"361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340\",\"phase\":\"result\",\"prev_hash\":\"361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340\",\"result_payload_hash\":\"63a0051f8768249deed3f7aeb8dfad6d70c06ab6a0f3d25c2f1e5731cc033ed2\",\"result_status\":\"success\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"trace_id\":\"toolu_book_1\"}",
+      "salt_b64url": "wH-w4jV5WgyNzSY6G8_jAWGrsyvv9QDthCEmoD65qQY",
+      "submission": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"intent_hash\":\"361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340\",\"phase\":\"result\",\"prev_hash\":\"361d74b5db0a2438a26923c03e7f9ecd17493d6ea03a51a908c57f39e05b8340\",\"record_hash\":\"a4c701f6caf777c8695fbaf9abf84cf2fcb1833424bbfb09b407cd61683687aa\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "8cFtaGFa5slEAMRAKFQafvsaTIxftBGP_floubLRNEOJrY50zXKP76WKAsV2Ilks0I5RZS1NnnHWdcgItu5bAg"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "a8bLaGjbBcJ2b9i_1F6Cb8CwJL__u7y_vD-0HN5ZoOi1w3j3I-y7e6cqWhioMKdmdcxKwqDmMWqsYDjg5OHcBg"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "intent",
+      "action_class": "delete",
+      "prev_hash": "a4c701f6caf777c8695fbaf9abf84cf2fcb1833424bbfb09b407cd61683687aa",
+      "record_hash": "fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0",
+      "full_record": "{\"action_class\":\"delete\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"confirmation_binding_hash\":\"5366962ffe5267efe6603c194eebf217a4a73aded944486ad61c5a63cbe989fb\",\"confirmation_content\":{\"action_class\":\"delete\",\"counterparty\":\"C-1029\",\"tool_name\":\"delete_account\"},\"confirmation_content_hash\":\"c24bf9d15593129461be8538677dd40d6e670df37620e0ab0cecaafd9dab0e30\",\"confirmation_method\":\"chat_reply\",\"confirmation_outcome\":\"rejected\",\"confirmation_requested_at\":\"2026-12-08T02:00:00.000Z\",\"confirmation_time\":\"2026-12-08T02:00:00.000Z\",\"counterparty\":\"C-1029\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"human_present\",\"model_id\":\"example.model-v1:0\",\"model_provider\":\"example\",\"parameters\":{\"customer_ref\":\"C-1029\"},\"phase\":\"intent\",\"prev_hash\":\"a4c701f6caf777c8695fbaf9abf84cf2fcb1833424bbfb09b407cd61683687aa\",\"risk_tier\":3,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"system_prompt_hash\":\"55931e41ddb441f30730fde9767a6c8439e1838feb9584b8b51d5e9dac00ab0c\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\",\"tool_name\":\"delete_account\",\"trace_id\":\"toolu_del_1\"}",
+      "salt_b64url": "r1szM5pVgHT7hZruhwYLDxqcmlWxfDTDyut-qYimmtM",
+      "submission": "{\"action_class\":\"delete\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"human_present\",\"phase\":\"intent\",\"prev_hash\":\"a4c701f6caf777c8695fbaf9abf84cf2fcb1833424bbfb09b407cd61683687aa\",\"record_hash\":\"fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0\",\"risk_tier\":3,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "iLBqA4EVEPzzOQKd6cahyKJXfQznkYDIWJ9GITgaGX3x6Qyu7x_9JVnpgjewePcf437qpViNGPqivlpM5vusDg"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "FQQuYRVjrXfske9zJkZTU2X7GiKgkCUUgCpbCGhDCO8KzbhaE1m8k-OBEGnsvf59oCXEJAIACFz6Z4R3gc6AAA"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "result",
+      "action_class": "delete",
+      "prev_hash": "fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0",
+      "record_hash": "03dca63f655d9bbc36acfe6b075e7a5aa6dbb89d6ced48d77378a4c40ab2a952",
+      "full_record": "{\"action_class\":\"delete\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error\":\"ledger_unavailable_fail_closed\",\"home_region\":\"tw\",\"intent_hash\":\"fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0\",\"phase\":\"result\",\"prev_hash\":\"fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0\",\"result_status\":\"not_executed\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "salt_b64url": "kXpr9GiwKoXvBkekerzp1y6Z_k6iEOolAZs2lQm8IBA",
+      "submission": "{\"action_class\":\"delete\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"intent_hash\":\"fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0\",\"phase\":\"result\",\"prev_hash\":\"fa5ef92ff4c76054690b56856f6f7055c62dfea3e645dbf17d1e1f9b063608e0\",\"record_hash\":\"03dca63f655d9bbc36acfe6b075e7a5aa6dbb89d6ced48d77378a4c40ab2a952\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "hb961Pz3_hJuGtPYePURdZ6_jdNA5G5KMHSLKbagi-dvVpV_J4uVNfsepmpamMxGw9daWwxvTb3TSwUpBXMdDw"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "GkcAhHc9RdSFrKgekUqIJaWHLc77FSasAMyOHnMB5dwt9yhQ_3NF506z09jALsyYBkLfQRPjfILkOYN6zodJDA"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "intent",
+      "action_class": "order",
+      "prev_hash": "03dca63f655d9bbc36acfe6b075e7a5aa6dbb89d6ced48d77378a4c40ab2a952",
+      "record_hash": "1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43",
+      "full_record": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"amount\":\"700\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"confirmation_binding_hash\":\"4cc93f1198828011b3a7be3390bac02a715bbcacf12c6356c788d6386891e3b0\",\"confirmation_content\":{\"amount\":\"70\",\"counterparty\":\"THSR\",\"currency\":\"TWD\",\"summary\":\"訂 1 張\"},\"confirmation_content_hash\":\"999e52b2a70ad47d05c9939cefdfdde8f2c96927fd0a29787b319803a24ae1c9\",\"confirmation_error\":\"amount shown 70 but executed 700\",\"confirmation_method\":\"callback\",\"confirmation_outcome\":\"mismatch\",\"confirmation_requested_at\":\"2026-12-08T02:00:00.000Z\",\"confirmation_time\":\"2026-12-08T02:00:00.000Z\",\"counterparty\":\"THSR\",\"currency\":\"TWD\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"human_present\",\"model_id\":\"example.model-v1:0\",\"model_provider\":\"example\",\"parameters\":{\"seats\":1,\"train\":\"0456\"},\"phase\":\"intent\",\"prev_hash\":\"03dca63f655d9bbc36acfe6b075e7a5aa6dbb89d6ced48d77378a4c40ab2a952\",\"risk_tier\":2,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"system_prompt_hash\":\"55931e41ddb441f30730fde9767a6c8439e1838feb9584b8b51d5e9dac00ab0c\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\",\"tool_name\":\"book_ticket\"}",
+      "salt_b64url": "sxlBEhAeniSJV5xVJ3YVE6y1RqIHkFu_U4hL6ABfT5I",
+      "submission": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"approval_kind\":\"none\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error_correction_offered\":\"confirm_step\",\"home_region\":\"tw\",\"human_in_loop\":\"human_present\",\"phase\":\"intent\",\"prev_hash\":\"03dca63f655d9bbc36acfe6b075e7a5aa6dbb89d6ced48d77378a4c40ab2a952\",\"record_hash\":\"1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43\",\"risk_tier\":2,\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\",\"tool_manifest_hash\":\"5140513a0468d4755f72500d13447d40c2652429747b664b6f6a9a8dccc435fc\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "mByMC4PR4T05omnl32NoHFty30LajWZVZP6bwZ2RU6WHnb7R5KmMQ6r_JUf3xuet6OrHpAEUdmJdcvBZ-Y7IAQ"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "C_l109uL3QAoN45OdLkWRELwa9_P4b9u-GIciskKqSl7L3TwZaY-NSHPXouwPXFA90sSbRSqyui-XZPVuEgkCw"
+      },
+      "status": "pending"
+    },
+    {
+      "phase": "result",
+      "action_class": "order",
+      "prev_hash": "1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43",
+      "record_hash": "969854b40b8ee6d02135919c397f2e5aa84f06d9938754aee56c53b108ffdb4b",
+      "full_record": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"error\":\"confirmation_mismatch\",\"home_region\":\"tw\",\"intent_hash\":\"1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43\",\"phase\":\"result\",\"prev_hash\":\"1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43\",\"result_status\":\"not_executed\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "salt_b64url": "mWMcMi1KJZCRpNaWr5n_4fUE3rPJYPcyTtd3Dcdw4Cw",
+      "submission": "{\"action_class\":\"order\",\"agent_id\":\"ag_cccccccccccccccc\",\"canonicalization\":\"jcs-1/nfc\",\"capture_policy_hash\":\"cee0db0ba929eb3ef0be986403aa6511c5965e49977f8e0815787f28c808b6ef\",\"client_time\":\"2026-12-08T02:00:00.000Z\",\"config_hash\":\"2cfa52b9e850bea9fb2e940fcc3381dd3119e5ddc481d00d99e01b1edd03b29b\",\"deployer_id\":\"dp_bbbbbbbbbbbbbbbb\",\"home_region\":\"tw\",\"intent_hash\":\"1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43\",\"phase\":\"result\",\"prev_hash\":\"1907d25e76a3ca8e5179a98327ef0b40b7bfca235b1001035b1cdc9e7513be43\",\"record_hash\":\"969854b40b8ee6d02135919c397f2e5aa84f06d9938754aee56c53b108ffdb4b\",\"schema_version\":\"0.1\",\"sdk_version\":\"ts/0.1.0\",\"tenant_id\":\"tn_aaaaaaaaaaaaaaaa\"}",
+      "sig_sync": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "20OFK209Xy_8_cAVY8X3kLKOCHjLjcEC3DLA4-jOYDBvpHhqNutOl4zfTGVduG-ITdwqVsXcyCaCp2dryMrBDw"
+      },
+      "sig_late": {
+        "key_id": "ak_dddddddddddddddd",
+        "alg": "Ed25519",
+        "value": "7LgRDh8hsBNPgH2FkxSeCwHXtDQJhbxov4zkNoVR1Y_uvurv3diax3NDU6BCorRo_7vSnS1McnmVu5u-Wac5BA"
+      },
+      "status": "pending"
     }
   ],
   "numbers": [
@@ -644,6 +906,89 @@
   },
   "events": [
     "platform_version_unrecorded"
+  ],
+  "provider_ids": [
+    {
+      "input": {
+        "id": "msg_01XYZ",
+        "_request_id": "req_011CafeXYZ"
+      },
+      "ids": {
+        "provider_request_id": "req_011CafeXYZ",
+        "provider_response_id": "msg_01XYZ"
+      }
+    },
+    {
+      "input": {
+        "$metadata": {
+          "requestId": "aws-req-1"
+        },
+        "output": {}
+      },
+      "ids": {
+        "provider_request_id": "aws-req-1"
+      }
+    },
+    {
+      "input": {
+        "ResponseMetadata": {
+          "RequestId": "boto-req-1"
+        }
+      },
+      "ids": {
+        "provider_request_id": "boto-req-1"
+      }
+    },
+    {
+      "input": {
+        "id": 42
+      },
+      "ids": {}
+    }
+  ],
+  "confirmation_bindings": [
+    {
+      "input": {
+        "action_class": "payment",
+        "tool_name": "book_ticket",
+        "amount": "1401",
+        "currency": "TWD",
+        "counterparty": "Café",
+        "parameters": {
+          "b": [
+            1,
+            "0.5"
+          ],
+          "a": "é"
+        }
+      },
+      "binding": {
+        "action_class": "payment",
+        "tool_name": "book_ticket",
+        "amount": "1401",
+        "currency": "TWD",
+        "counterparty": "Café",
+        "parameters_hash": "af54ad40a18065520dafa66366daa91ffb9e18ab9c87ec9a39d8b1f489699d4b"
+      },
+      "hash": "2723b851055d5f5755b7b3255e9243c91558b68c20d83041c48389d0fae65e09"
+    },
+    {
+      "input": {
+        "action_class": "delete",
+        "tool_name": "x",
+        "amount": 500,
+        "endpoint": "https://api.example.com/v1/a",
+        "parameters": "raw string"
+      },
+      "binding": {
+        "action_class": "delete",
+        "tool_name": "x",
+        "endpoint": "https://api.example.com/v1/a",
+        "amount": "500",
+        "parameters_hash": "5796aa8d12e0c1d7434ee1f7a6cdb20bb45aa3f9c698795356a0c66d6b7054e9"
+      },
+      "hash": "590b70d8ca199d68b2cb4e59e919b3933565c09a277273c78b07274c35860951"
+    }
   ],
   "content_hashes": [
     {

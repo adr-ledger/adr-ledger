@@ -34,6 +34,7 @@ npm ci --prefix examples
 | MCP（server 端／client 端） | `@modelcontextprotocol/sdk`、`@adr-ledger/mcp-interceptor` | 照腳本的 tool_use；client 與 server 以記憶體內傳輸相連 |
 | 純 HTTP（curl） | 只用 `@adr-ledger/core` 做本地雜湊與簽章 | 不需要模型 |
 | Python（Anthropic Python SDK） | `anthropic` 2.18.0（真套件）＋`adr_ledger` | 同一份錄製回應，經 httpx 的 MockTransport 回放 |
+| 高風險動作逐筆確認（AI 訂票代理人） | `@adr-ledger/sdk` `requireConfirmation` | 照腳本的 tool_use；使用者以 `--answer yes\|no\|edited\|timeout` 模擬 |
 
 ```bash 執行（repo 根目錄；第二個參數可指定輸出資料夾）
 npx tsx examples/anthropic-tool-use/agent.ts examples/adrl-dev.json
@@ -42,6 +43,7 @@ npx tsx examples/langgraph/agent.ts examples/adrl-dev.json
 npx tsx examples/mcp/agent.ts examples/adrl-dev.json --mode server  # 或 --mode client
 bash examples/http-curl/run.sh examples/adrl-dev.json
 PYTHONPATH=sdks/python/src python examples/python-anthropic/agent.py examples/adrl-dev.json
+npx tsx examples/confirm-booking/agent.ts examples/adrl-dev.json --answer yes   # 或 no、edited、timeout
 ```
 
 每個範例跑完會印出驗證指令；輸出在 `examples/adrl-<名稱>-out/`。各資料夾另有 README。

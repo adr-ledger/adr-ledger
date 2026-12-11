@@ -89,7 +89,7 @@ export async function recordTool(
   client: LedgerClient,
   shop: FakeShopApi,
   log: RunLog,
-  call: { tool: string; input: Record<string, any>; traceId: string; sessionId: string; userText?: string },
+  call: { tool: string; input: Record<string, any>; traceId: string; sessionId: string; userText?: string; providerResponse?: unknown },
 ): Promise<ToolOutcome> {
   const policy = TOOL_POLICY[call.tool as ToolName];
   let out: ToolOutcome;
@@ -109,6 +109,8 @@ export async function recordTool(
           session_id: call.sessionId,
         },
         (_intent, attestHeaders) => shop.call(call.tool as ToolName, call.input, attestHeaders),
+        // v0.1.8：提出這個工具呼叫的模型回應 → 上游請求編號記入 intent（雜湊欄位 provider_request_id／provider_response_id）
+        call.providerResponse !== undefined ? { providerResponse: call.providerResponse } : {},
       );
       out = { ok: true, content: JSON.stringify(r.value), intent: r.intent, result: r.result };
     } catch (e) {

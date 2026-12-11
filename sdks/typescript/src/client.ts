@@ -186,6 +186,11 @@ export class LedgerClient {
     return this.signer.keyId;
   }
 
+  /** v0.1.8：SDK 所用的時鐘（`now` 選項；預設系統時間）。確認輔助以此記確認時間，與紀錄之 client_time 同一來源。 */
+  currentTime(): Date {
+    return this.now();
+  }
+
   failModeFor(actionClass: ActionClass): FailMode {
     return this.failPolicy[actionClass];
   }
@@ -271,6 +276,7 @@ export class LedgerClient {
         session_id: input.session_id,
         parent_action_seq: input.parent_action_seq,
         pre_state_hash: input.pre_state_hash,
+        ...providerIdFields(input),
         ...platformRuntimeFields(input.platform, ctx),
         ...(input.fields ?? {}),
         ext: input.ext,
@@ -618,6 +624,7 @@ export class LedgerClient {
       error: input.error,
       trace_id: input.trace_id,
       session_id: input.session_id,
+      ...providerIdFields(input),
       ...(input.fields ?? {}),
       ext: Object.keys(ext).length ? ext : undefined,
     };
@@ -846,6 +853,18 @@ export class LedgerClient {
       seq: receipt?.payload.seq ?? null,
     };
   }
+}
+
+/** v0.1.8：上游請求編號（雜湊欄位）；只收非空字串（≤ 512 字元）。 */
+function providerIdFields(input: { provider_request_id?: unknown; provider_response_id?: unknown }): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const f of ['provider_request_id', 'provider_response_id'] as const) {
+    const v = input[f];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== 'string' || v.length === 0 || v.length > 512) throw new RecordInputError(`${f} must be a non-empty string (at most 512 characters)`);
+    out[f] = v;
+  }
+  return out;
 }
 
 /** Hashed intent fields of the platform-reported runtime versions (平台模式). */

@@ -76,6 +76,27 @@ outcome = recorded_action(
 outcome.value, outcome.intent, outcome.result
 ```
 
+### require_confirmation：高風險動作先請使用者逐筆確認 {#confirmation}
+
+```python
+from adr_ledger import require_confirmation, ActionNotConfirmedError, FailClosedError
+
+try:
+    out = require_confirmation(
+        client, lambda handle, headers, confirmed: api.book(confirmed["parameters"], headers),   # 用「已確認的參數」執行
+        confirm=lambda req: {"approved": ui.ask(req["content"]), "confirmer_id": user_id, "method": "in_app_dialog"},
+        provider_response=msg,   # 選：提出此動作的模型回應，請求編號（msg._request_id、msg.id）記入動作前紀錄
+        action_class="payment", risk_tier=3, tool_name="book_ticket", parameters=params,
+        amount="1400", currency="TWD", counterparty="THSR", trace_id=tool_call_id,
+    )
+except ActionNotConfirmedError as e:   # e.outcome：rejected／timeout／error／mismatch；沒有執行，已照樣記錄
+    ...
+except FailClosedError:                # 已確認，但 ADR Ledger 不可用：付款照樣擋下
+    ...
+```
+
+規則與 TypeScript 相同（見 [requireConfirmation](sdk-typescript.md#confirmation)）：預設 `payment`、`order`、`delete` 需確認（`action_classes=` 可改）；`timeout` 以秒計，預設 120；確認內容由實際參數產生並以雜湊綁定，不符不執行；**介面確認不等於授權**。上游請求編號：`provider_request_ids(response)`，`recorded_action(..., provider_response=msg)` 亦可用。
+
 ## 方法一覽 {#methods}
 
 | Python | TypeScript |
@@ -93,7 +114,7 @@ outcome.value, outcome.intent, outcome.result
 | `close()`（或 `with`） | `close` |
 | `escrow_pending()`、`flush_escrow()`、`export_escrow(h)`、`escrow_recipient_key_id` | 同名 camelCase |
 
-`RecordHandle`、`FlushReport` 為 dataclass，欄位與 TypeScript 相同。錯誤類別：`FailClosedError`、`LedgerRejectedError`、`StoreWriteError`、`RecordInputError`、`ReceiptInvalidError`，意義見[錯誤碼](errors.md#sdk)。
+`RecordHandle`、`FlushReport` 為 dataclass，欄位與 TypeScript 相同。錯誤類別：`FailClosedError`、`LedgerRejectedError`、`StoreWriteError`、`RecordInputError`、`ReceiptInvalidError`、`ActionNotConfirmedError`（v0.1.8），意義見[錯誤碼](errors.md#sdk)。
 
 其他匯出：`content_hash`、`coerce_numbers`、`es_number_str`、`canonicalize`、`compute_record_hash`、`new_record_secret`、`derive_salt`、`derive_field_key`、`DEFAULT_FAIL_POLICY`、`SDK_VERSION`。
 

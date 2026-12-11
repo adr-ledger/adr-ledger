@@ -29,7 +29,8 @@ const EXTRA_DEFS: Record<string, Record<string, unknown>> = {
 
 /** Every plaintext name of any phase: hashed fields may not reuse these names. */
 export const ALL_PLAINTEXT_NAMES: ReadonlySet<string> = new Set([...Object.keys(FIELD_DEFS), RECONCILE_TAG_FIELD]);
-const RESERVED_HASHED = new Set(['$c']);
+// v0.1.8：user_confirm_hash 為 v2 使用者端收據保留之名稱（spec 01 §7.4；未啟用），本版不得出現於完整紀錄
+const RESERVED_HASHED = new Set(['$c', 'user_confirm_hash']);
 
 /** Validates a value against one FIELD_DEFS entry (subset of JSON Schema used by spec v0.1). */
 function checkDef(def: Record<string, unknown>, v: unknown, path: string): string | null {

@@ -1,4 +1,4 @@
-# 06 存證證明書（certificate）v0.1.1 增補（2026-12-08；v0.1.4 §9、v0.1.5 金鑰保護等級）
+# 06 存證證明書（certificate）v0.1.1 增補（2026-12-08；v0.1.4 §9、v0.1.5 金鑰保護等級、v0.1.8 逐筆確認）
 
 > 增補文件：只新增格式、簽章網域與路徑，不改 01–05、06-escrow 任何既有定義。依（主張六元組、裁決三態、覆蓋聲明三欄、「ADR Ledger 不證明的事實」固定條款）、§7.2、§7.3（保管鏈）、§12（一視同仁）、§14.8（法域範本：台灣版先行，美國 902 三合一只留欄位）。
 > 實作：`packages/core/src/certificate.ts`（簽章／驗章、content_hash、固定條款）、ADR Ledger 服務端（組裝、路由、HTML／PDF；不開源）。
@@ -49,7 +49,7 @@
 
 | 欄位 | 內容 |
 |---|---|
-| `subject` | `tenant_id`、`log_id`、`records[]`（`seq`、`record_hash`、`phase`、`action_class`、`agent_id`、`agent_label`、`writer_kind`、`received_at`、`vendor_id`、`deployer_id`、`late_submission`、`chain`；v0.1.3 增補選填 `settings`：該筆明文之 `config_hash`／`tool_manifest_hash`／`capture_policy_hash`，供不需原文即跨證明書比對設定版本） |
+| `subject` | `tenant_id`、`log_id`、`records[]`（`seq`、`record_hash`、`phase`、`action_class`、`agent_id`、`agent_label`、`writer_kind`、`received_at`、`vendor_id`、`deployer_id`、`late_submission`、`chain`；v0.1.3 增補選填 `settings`：該筆明文之 `config_hash`／`tool_manifest_hash`／`capture_policy_hash`，供不需原文即跨證明書比對設定版本；v0.1.8 增補 intent 之 `human_oversight`：明文 `human_in_loop`／`approval_kind`／`error_correction_offered`，HTML 於申報逐筆確認者標「經使用者逐筆確認（介面確認，不等於授權）」或「設確認步驟、未經使用者確認」） |
 | `as_of` | 證據狀態基準時點（ADR Ledger 時間）＝所用材料（STH、時戳 genTime、區域 STH、OTS 紀錄）與覆蓋期間迄日之最晚者；附件證明包之 `created_at` 亦為此值 |
 | `entitled_parties` | 得申請者：租戶締約人（owner）＋紀錄上之 `vendor_id`／`deployer_id`（`relation`） |
 | `equal_issuance_note` | 固定文字 `EQUAL_ISSUANCE_NOTE_ZH`，列出紀錄所載各方「亦得向 ADR Ledger 申請，於相同證據狀態下取得內容相同之證明書」 |
@@ -87,7 +87,8 @@
 | `included` | H 位於大小 n、樹根 R 之樹（ADR Ledger 簽 STH），其後之樹以一致性證明延續 | `2.path` `2.consistency` `3.sth` ✓ | 支持 |
 | `tsa` | R 不晚於 genTime（RFC 3161） | 有符記：`4.tsa` ✓；無（L2 缺口或尚未蓋）：`4.tsa` 未驗 | 支持／不可判定（缺符記，持有人：無） |
 | `anchor` | R 併入區域總樹根 R′，R′ 錨定於比特幣區塊 #B（以第 6 確認區塊時間為「不晚於」） | confirmed：`5.region` `5.ots` ✓；pending：`5.region` ✓、`5.ots` 未驗；無：`5.ots` 未驗 | 支持／不可判定 |
-| `original` | 持有人提出之原文＋鹽重算等於 H 時，該原文即 ADR Ledger 收到者 | `1.hash` `1.fields`：未驗 → ✓ | 不可判定（ADR Ledger 不持原文；缺原文包，持有人：送件方；有託管者另註部署者可自託管取回） |
+| `confirmation`（v0.1.8；僅 intent 明文申報逐筆確認者：`approval_kind = ui_confirmation` 或 `error_correction_offered = confirm_step`） | 明文申報已（或未）經使用者逐筆確認；持有人提出原文時，原文確認紀錄與申報相符，且確認畫面所列金額、幣別、對象與執行參數一致（01 §7） | `confirm.declared` `confirm.binding`：未驗 → ✓（原文矛盾時 ✗） | 不可判定（確認細節為雜湊欄位；缺原文包，持有人：送件方）。限制固定列 `CONFIRMATION_LIMITATIONS_ZH`：介面確認不等於授權；不證明使用者確實看過畫面、確認者身分屬實；不證明畫面實際樣貌 |
+| `original` | 持有人提出之原文＋鹽重算等於 H 時，該原文即 ADR Ledger 收到者 | `1.hash` `1.fields`：未驗 → ✓ | 不可判定（ADR Ledger 不持原文；缺原文包，持有人：送件方；有託管者另註部署者可自託管取回）。v0.1.8：intent／result 之限制另列 `UPSTREAM_ID_NOTE_ZH`（原文如載上游請求編號，驗證器列出供向上游調閱；ADR Ledger 不向上游查證，只固定此編號不晚於收件時間已被記錄） |
 
 紀錄間 `L<seq>-…`（所列紀錄含相關各筆時）：
 

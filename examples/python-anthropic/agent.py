@@ -107,7 +107,9 @@ def run_agent(client: LedgerClient, shop: FakeShopApi) -> Dict[str, Any]:
                     client,
                     lambda _h, headers, b=b: shop.call(b.name, dict(b.input), headers),  # 收據標頭帶進對外動作
                     **policy, tool_name=b.name, parameters=dict(b.input), input_summary=USER_MESSAGE,
-                    trace_id=b.id, session_id="sess-python", **extra,
+                    trace_id=b.id, session_id="sess-python",
+                    provider_response=msg,  # v0.1.8：msg._request_id（request-id 標頭）與 msg.id 記入 intent 雜湊欄位
+                    **extra,
                 )
                 entry.update(ok=True, intent=out.intent, result=out.result)
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": json.dumps(out.value, ensure_ascii=False)})

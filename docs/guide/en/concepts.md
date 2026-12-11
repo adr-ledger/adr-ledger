@@ -90,6 +90,6 @@ The verifier opens with a one-line verdict - **consistent**, **inconsistent** or
 
 ## What this cannot prove {#limits}
 
-- **Records falsified before they are sent.** If the party running the SDK records something false at the source, ADR Ledger can only prove it was not changed afterwards. The remedy is a second channel: the business keeps fingerprints of the settings it sent, and the [MCP interceptor](mcp.md) records tool calls independently - forging then means making several records agree.
+- **Records falsified before they are sent.** If the party running the SDK records something false at the source, ADR Ledger can only prove it was not changed afterwards. The remedy is a second channel: the business keeps fingerprints of the settings it sent, and the [MCP interceptor](mcp.md) records tool calls under its own key - forging then means making several records agree. The interceptor also runs in the audited party's environment, so it makes forging harder but is not a third-party witness.
 - **Actions that were never sent.** An unrecorded action does not appear. Heartbeats, sequence numbers and the `prev_hash` chain make a missing stretch visible, but cannot prove no action bypassed the SDK.
 - **Whether the content is right or lawful.** A record proves what the AI did, not whether it should have.

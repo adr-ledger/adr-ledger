@@ -51,6 +51,7 @@ lede: 送件 API 依固定順序檢查，第一個失敗就回應、不寫入任
 | `StoreWriteError` | 本機原文庫寫入失敗 | **沒有**（任何類別） | 修磁碟、權限（目錄須 0700）；什麼都沒送出 |
 | `RecordInputError` | 輸入不合規格 | **沒有** | 修正輸入 |
 | `ReceiptInvalidError` | `fetchProofBundle` 取得的證明在本機驗不過 | — | 保留檔案，聯絡我們 |
+| `ActionNotConfirmedError` | `requireConfirmation`／`require_confirmation`：使用者拒絕、逾時、確認回呼出錯，或確認內容與執行參數不符 | **沒有** | 動作前紀錄（含確認結果）與 `not_executed` 已照樣記錄；告訴使用者沒有執行 |
 
 fail-open 類別遇到服務不可用不會拋例外，而是回傳 `status: 'queued'` 的 handle；被拒收回傳 `status: 'rejected'` 並發 `rejected` 事件。
 

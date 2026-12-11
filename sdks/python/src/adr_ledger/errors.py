@@ -43,3 +43,18 @@ class ReceiptInvalidError(LedgerError):
     def __init__(self, message: str, code: str):
         super().__init__(message)
         self.code = code
+
+
+class ActionNotConfirmedError(LedgerError):
+    """v0.1.8 per-action confirmation (require_confirmation): the user did not confirm — rejected, timeout, the
+    callback raised (error), or the shown content did not match the executed parameters (mismatch). The action was
+    NOT executed; the intent (with the confirmation outcome) and a result_status "not_executed" were recorded."""
+
+    def __init__(self, message: str, outcome: str, intent: Optional["RecordHandle"], result: Optional["RecordHandle"],
+                 detail: str, cause: Optional[BaseException] = None):
+        super().__init__(message)
+        self.outcome = outcome
+        self.intent = intent
+        self.result = result
+        self.detail = detail
+        self.cause = cause

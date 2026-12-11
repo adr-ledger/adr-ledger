@@ -51,6 +51,7 @@ Success: 201 with the receipt. Re-sending the same submission: 200 with the same
 | `StoreWriteError` | Local original store write failed | **No** (any class) | Fix disk or permissions (directory must be 0700); nothing was sent |
 | `RecordInputError` | Input violates the spec | **No** | Fix the input |
 | `ReceiptInvalidError` | A proof from `fetchProofBundle` did not verify locally | - | Keep the files and contact us |
+| `ActionNotConfirmedError` | `requireConfirmation` / `require_confirmation`: the user rejected, timed out, the callback failed, or the shown content did not match the executed parameters | **No** | The intent (with the outcome) and a `not_executed` result were still recorded; tell the user |
 
 Fail-open classes do not throw when the service is unreachable: they return a handle with `status: 'queued'`. Rejected records return `status: 'rejected'` and emit a `rejected` event.
 

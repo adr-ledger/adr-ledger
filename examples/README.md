@@ -20,6 +20,7 @@
 | [`langgraph/`](langgraph/) | LangGraph | `@langchain/langgraph` 1.7.7、`@langchain/core` 1.5.3（真套件） | `StateGraph` 的 model 節點回傳預錄的 `AIMessage`＋`tool_calls`；工具走真的 `ToolNode` | `npx tsx examples/langgraph/agent.ts examples/adrl-dev.json` |
 | [`mcp/`](mcp/) | MCP（client 端與 server 端） | `@modelcontextprotocol/sdk`（repo 既有）、`@adr-ledger/mcp-interceptor` | 照腳本的 tool_use；MCP client／server 以 `InMemoryTransport` 相連 | `npx tsx examples/mcp/agent.ts examples/adrl-dev.json --mode server`（或 `--mode client`） |
 | [`http-curl/`](http-curl/) | 純 HTTP（curl） | 只用 `@adr-ledger/core` 做本地雜湊與簽章 | 不需要模型 | `bash examples/http-curl/run.sh examples/adrl-dev.json` |
+| [`confirm-booking/`](confirm-booking/) | 高風險動作逐筆確認（`requireConfirmation`，v0.1.8）：AI 訂票代理人付款前請使用者確認 | `@adr-ledger/sdk` | 照腳本的 tool_use；使用者以 `--answer yes\|no\|edited\|timeout` 模擬 | `npx tsx examples/confirm-booking/agent.ts examples/adrl-dev.json --answer yes` |
 | [`python-anthropic/`](python-anthropic/) | Python：Anthropic Python SDK＋`adr_ledger` | `anthropic` 2.18.0（真套件，另裝 venv） | 同一份錄製回應，經 `httpx2.MockTransport` 回放 | `PYTHONPATH=sdks/python/src python examples/python-anthropic/agent.py examples/adrl-dev.json` |
 
 每個範例跑完會印出驗證指令，例如：

@@ -61,6 +61,7 @@ import { DUPLICATE_KEY_PROBLEM } from './strict-json.js';
 import { crossChecks, parseMirror, type RegionRootClaim, type SthNode } from './crosscheck.js';
 import { verifyCertificateDoc, type CertificateReport } from './certificate.js';
 import { certificateVersions, type CertificateVersion } from './versions.js';
+import { confirmationChecks, upstreamIds, type UpstreamId } from './confirmation.js';
 
 export const VERIFIER_NAME = 'adr-verify';
 export const VERIFIER_VERSION = '0.1.0';
@@ -123,6 +124,8 @@ export interface CaseReport {
   comparison: CompareFinding[];
   /** 證明書版本鏈（spec 06-certificate §9）：本次提供之證明書依出具時間排列，標示取代關係；不影響 verdict（除非版本關聯本身不符） */
   certificate_versions: CertificateVersion[];
+  /** v0.1.8：通過檢查 1 之原文所載上游請求編號（provider_request_id／provider_response_id）；ADR Ledger 不向上游查證，不影響 verdict */
+  upstream_ids: UpstreamId[];
   ignored_inputs: Array<{ name: string; reason: string }>;
 }
 
@@ -727,6 +730,9 @@ async function verifyItem(
     }
   }
 
+  // ---- 6 逐筆確認（v0.1.8；只在明文申報或原文有確認紀錄時） ----------------------------------------
+  confirmationChecks(c, sub, ctx.full, ctx.recordVerified, !!original);
+
   finalizeGroups(report);
   return ctx;
 }
@@ -995,6 +1001,7 @@ export async function verifyPairs(
     crosscheck: cross.checks,
     comparison: compareSegments(ctxs),
     certificate_versions: versions,
+    upstream_ids: upstreamIds(ctxs),
     ignored_inputs: ignored,
   };
 }

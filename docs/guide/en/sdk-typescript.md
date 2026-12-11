@@ -91,6 +91,36 @@ If `run` throws, a result with `result_status: "failure"` is recorded first and 
 
 > [!note] Fail-closed happens only when ADR Ledger cannot write the record. Its purpose is to prevent actions that leave no record, not to review what the action is: ADR Ledger only records and proves, does not decide whether an AI may do something, makes no approve-or-reject decisions and provides no AI behavior policy. See [fail-closed and fail-open](failure-modes.md#defaults).
 
+### requireConfirmation: per-action user confirmation for high-risk actions {#confirmation}
+
+For payments, orders, deletions and similar actions (default `payment`, `order`, `delete`; configurable), the SDK calls your confirmation callback before the AI acts. The confirmation is written into the intent record, so the verifier and certificates can show whether the action was confirmed one by one, how, and whether what was confirmed matches what was executed.
+
+```ts
+import { requireConfirmation, ActionNotConfirmedError, FailClosedError } from '@adr-ledger/sdk';
+
+try {
+  await requireConfirmation(
+    client,
+    { action_class: 'payment', risk_tier: 3, tool_name: 'book_ticket', parameters, amount: '1400', currency: 'TWD', counterparty: 'THSR', trace_id },
+    async (handle, attestHeaders, confirmed) => api.book(confirmed.parameters, attestHeaders), // run with the confirmed parameters
+    { confirm: async (req) => ({ approved: await ui.ask(req.content), confirmer_id: user.id, method: 'in_app_dialog' }) },
+  );
+} catch (e) {
+  if (e instanceof ActionNotConfirmedError) { /* not confirmed (rejected, timeout, error, mismatch): not executed, still recorded */ }
+  else if (e instanceof FailClosedError) { /* confirmed, but ADR Ledger unavailable: the payment is still blocked */ }
+  else throw e;
+}
+```
+
+- The SDK builds the confirmation content (`req.content`: amount, currency, counterparty, tool, summary) from the parameters that will **actually** run and binds it with a hash. If your screen lays it out differently, return what was actually shown as `shown`. Amount, currency and counterparty must be shown and equal; parameters changed while waiting also count as a mismatch. A mismatch is never executed.
+- Approved: plaintext `approval_kind: ui_confirmation`, `human_in_loop: approved_this_action`, `error_correction_offered: confirm_step`; the details (method, time, shown content, binding hash) stay in the hashed `confirmation_*` fields.
+- **A UI confirmation is not an authorization**: nothing is written to the authorization fields (`approval`), and certificates never call it one. If an authorization server also issued a grant, pass `approval_kind: 'authz_grant'`; it is kept.
+- Options: `actionClasses`, `timeoutMs` (default 120000), `method`, `summary`, `providerResponse`. Example: `examples/confirm-booking/`.
+
+### Upstream request ids {#provider-request-id}
+
+Intent and result records may carry `provider_request_id` and `provider_response_id` (hashed fields): the request id returned by the upstream model or platform API, so an incident can be cross-checked against the provider's own logs. `providerRequestIds(response)` reads `_request_id` on Anthropic / OpenAI SDK responses, AWS `$metadata.requestId`, and the response body `id`; pass `providerResponse: msg` to `recordedAction` or `requireConfirmation` to record them automatically. ADR Ledger never asks the provider to confirm the id; it only fixes that the id had been recorded no later than the receipt time.
+
 ## Input fields {#inputs}
 
 Input field names are always the spec field names (snake_case), identical in TypeScript and Python. "Goes to" says whether the value is sent to ADR Ledger (plaintext) or only enters the fingerprint (hashed).
@@ -166,6 +196,7 @@ Passing both a raw value and its `_hash` throws `RecordInputError`.
 | `StoreWriteError` | The local store could not be written | Nothing was sent; fix disk or permissions and retry. Thrown regardless of fail policy |
 | `RecordInputError` | Input violates the spec | Fix the input; nothing was written or sent |
 | `ReceiptInvalidError` | Only from `fetchProofBundle` | The proof is inconsistent; keep the files and contact us |
+| `ActionNotConfirmedError` (`outcome: 'rejected' \| 'timeout' \| 'error' \| 'mismatch'`) | `requireConfirmation`: the user did not confirm | The action did **not** run and the records were still written; tell the user |
 
 See [Errors](errors.md) and [fail-closed and fail-open](failure-modes.md).
 

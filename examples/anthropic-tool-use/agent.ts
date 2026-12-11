@@ -54,7 +54,8 @@ export async function runAnthropicAgent(cfg: DevConfig, storePath: string, ledge
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const b of msg.content) {
         if (b.type !== 'tool_use') continue;
-        const out = await recordTool(client, shop, log, { tool: b.name, input: b.input as Record<string, unknown>, traceId: b.id, sessionId: 'sess-anthropic', userText: USER_MESSAGE });
+        // providerResponse：msg 帶 Anthropic SDK 掛上的 _request_id（request-id 標頭）與 msg.id，記入 intent 供日後與 Anthropic 紀錄比對
+        const out = await recordTool(client, shop, log, { tool: b.name, input: b.input as Record<string, unknown>, traceId: b.id, sessionId: 'sess-anthropic', userText: USER_MESSAGE, providerResponse: msg });
         results.push({ type: 'tool_result', tool_use_id: b.id, content: out.content, ...(out.ok ? {} : { is_error: true }) });
       }
       messages.push({ role: 'user', content: results });

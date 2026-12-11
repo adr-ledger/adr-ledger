@@ -61,6 +61,15 @@ revocation log at `/keys/` (English `/en/keys/`; machine-readable `/keys/keys.js
   agent loaded and the action, the three-way comparison also reports `compare.platform`: a runtime version that differs
   from every recorded configuration (for example someone changed the agent in the platform console) is flagged. These
   comparisons explain differences; they never change the verdict.
+- **Per-action confirmation (spec v0.1.8).** When an intent declares a per-action user confirmation
+  (`approval_kind = ui_confirmation` or `error_correction_offered = confirm_step`), group "6. per-action confirmation"
+  checks, from the holder's original, that the plaintext declaration matches the recorded outcome (`confirm.declared`)
+  and that the amount, currency and counterparty on the confirmation screen equal the executed parameters, which are
+  also bound by hash (`confirm.binding`; a confirmed action whose screen differs fails). Without the original both are
+  "not verified" and not required. A UI confirmation is not an authorization.
+- **Upstream request ids (spec v0.1.8).** Originals that carry `provider_request_id` / `provider_response_id` are
+  listed in `upstream_ids` so the holder can ask the model or platform provider for its logs. Neither ADR Ledger nor
+  the verifier checks them with the provider; they only show the id was recorded no later than the receipt time.
 
 ## License
 

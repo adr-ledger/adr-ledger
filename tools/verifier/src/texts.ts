@@ -1,6 +1,6 @@
 // 檢查項目之白話說明（CLI 與網頁共用；繁體中文）。
 
-export type GroupId = 'format' | 'record' | 'inclusion' | 'signature' | 'timestamp' | 'anchor' | 'chain' | 'crosscheck' | 'certificate' | 'custody';
+export type GroupId = 'format' | 'record' | 'inclusion' | 'signature' | 'timestamp' | 'anchor' | 'confirmation' | 'chain' | 'crosscheck' | 'certificate' | 'custody';
 
 export interface GroupText {
   no: string;
@@ -53,6 +53,14 @@ export const GROUPS: Record<GroupId, GroupText> = {
     notProves:
       '同樣只證「不晚於」區塊時間；不證明內容為真。比特幣主網的區塊頭可自備（自有節點或兩個公開來源交叉比對）；證明包所附的區塊頭快照只證明花了多少運算，難度低的假區塊頭可以低成本挖出，因此主網快照必須一路連回驗證器內建的難度期檢查點才採用，連不回去就是「未驗」。',
   },
+  confirmation: {
+    no: '6',
+    title: '逐筆確認',
+    proves:
+      '高風險動作（付款、訂購、刪除等）執行前，代理人記下使用者逐筆確認的結果、方式、時間與確認畫面內容。本項比對：ADR Ledger 看得到的明文申報（人員參與、核可方式、確認步驟）與原文中的確認紀錄相符；確認畫面所列金額、幣別、對象與紀錄中實際執行的參數相同，參數另以雜湊綁定——「確認的」就是「執行的」。',
+    notProves:
+      '不證明使用者確實看過或理解該畫面、確認者身分屬實，也不證明動作經授權：介面上的確認不等於授權（IETF draft-ietf-wimse-aims-00 §10.7）。確認時間為客戶端時鐘；只比對原文所載之畫面內容，不證明畫面實際長相。需持有人提出原文，未提出時本項未驗、不計入結論。',
+  },
   chain: {
     no: '＋',
     title: '設定／輸入／輸出串接',
@@ -81,7 +89,7 @@ export const GROUPS: Record<GroupId, GroupText> = {
   },
 };
 
-export const GROUP_ORDER: GroupId[] = ['format', 'record', 'inclusion', 'signature', 'timestamp', 'anchor', 'chain', 'crosscheck', 'certificate', 'custody'];
+export const GROUP_ORDER: GroupId[] = ['format', 'record', 'inclusion', 'signature', 'timestamp', 'anchor', 'confirmation', 'chain', 'crosscheck', 'certificate', 'custody'];
 /** 不屬單筆紀錄、於報告另列之檢查組 */
 export const CASE_GROUPS: GroupId[] = ['chain', 'crosscheck', 'certificate', 'custody'];
 

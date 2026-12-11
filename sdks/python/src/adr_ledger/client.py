@@ -224,6 +224,10 @@ class LedgerClient:
     def agent_key_id(self) -> str:
         return self.signer.key_id
 
+    def current_time(self) -> datetime:
+        """v0.1.8: the SDK clock (``now`` option; default system time). require_confirmation records confirmation times with it."""
+        return self._now()
+
     def fail_mode_for(self, action_class: str) -> str:
         return self.fail_policy[action_class]
 
@@ -339,10 +343,13 @@ class LedgerClient:
         excluded: Optional[List[dict]] = None,
         reconcile_tag: Optional[str] = None,
         platform: Optional[Mapping[str, Any]] = None,
+        provider_request_id: Optional[str] = None,
+        provider_response_id: Optional[str] = None,
         fields: Optional[dict] = None,
         ext: Optional[dict] = None,
     ) -> RecordHandle:
-        """``platform`` (平台模式): runtime versions reported by the cloud agent platform —
+        """``provider_request_id`` / ``provider_response_id`` (v0.1.8, hashed fields): upstream request ids, see
+        adr_ledger.provider_request_ids. ``platform`` (平台模式): runtime versions reported by the cloud agent platform —
         {"platform_agent_version", optional "platform_name", "platform_agent_id", "model_id", "model_version"}.
         ``reconcile_tag``: optional plaintext tag (see adr_ledger.reconcile); ADR Ledger rejects it unless the tenant enabled it."""
         with self._guard():
@@ -369,6 +376,7 @@ class LedgerClient:
                 "input_summary_hash": content_hash(input_summary) if input_summary is not _MISSING else input_summary_hash,
                 "trace_id": trace_id, "session_id": session_id, "parent_action_seq": parent_action_seq,
                 "pre_state_hash": pre_state_hash,
+                **_provider_id_fields(provider_request_id, provider_response_id),
                 **_platform_runtime_fields(platform, ctx),
                 **dict(fields or {}),
                 "ext": ext,
@@ -419,6 +427,8 @@ class LedgerClient:
         payload_bytes: Optional[int] = None,
         excluded: Optional[List[dict]] = None,
         reconcile_tag: Optional[str] = None,
+        provider_request_id: Optional[str] = None,
+        provider_response_id: Optional[str] = None,
         fields: Optional[dict] = None,
         ext: Optional[dict] = None,
     ) -> RecordHandle:
@@ -436,7 +446,8 @@ class LedgerClient:
                 action_class=action_class, trace_id=trace_id, session_id=session_id,
                 data_categories=data_categories, recipient_domain=recipient_domain,
                 payload_complete=payload_complete, payload_bytes=payload_bytes, excluded=excluded,
-                reconcile_tag=reconcile_tag, fields=fields, ext=ext,
+                reconcile_tag=reconcile_tag, provider_request_id=provider_request_id,
+                provider_response_id=provider_response_id, fields=fields, ext=ext,
             )
             r = self._create_result_locked(target, inp, deliver=True)
             return self._handle(r.record_hash)
@@ -690,6 +701,7 @@ class LedgerClient:
             "result_payload_hash": content_hash(result) if result is not _MISSING else inp.get("result_payload_hash"),
             "pre_state_hash": inp.get("pre_state_hash"), "post_state_hash": inp.get("post_state_hash"),
             "error": inp.get("error"), "trace_id": inp.get("trace_id"), "session_id": inp.get("session_id"),
+            **_provider_id_fields(inp.get("provider_request_id"), inp.get("provider_response_id")),
             **dict(inp.get("fields") or {}),
             "ext": ext or None,
         }
@@ -870,6 +882,18 @@ def _optional_plain(data_categories, recipient_domain, payload_complete, payload
     return {"data_categories": data_categories, "recipient_domain": recipient_domain,
             "payload_complete": payload_complete, "payload_bytes": payload_bytes, "excluded": excluded,
             "reconcile_tag": reconcile_tag}
+
+
+def _provider_id_fields(request_id: Any, response_id: Any) -> dict:
+    """v0.1.8 upstream request ids (hashed fields; mirrors TS providerIdFields): non-empty strings of at most 512 characters."""
+    out = {}
+    for name, v in (("provider_request_id", request_id), ("provider_response_id", response_id)):
+        if v is None:
+            continue
+        if not isinstance(v, str) or not v or len(v) > 512:
+            raise RecordInputError(f"{name} must be a non-empty string (at most 512 characters)")
+        out[name] = v
+    return out
 
 
 _PLATFORM_CONFIG_FIELDS = ("platform_name", "platform_agent_id", "platform_agent_version", "platform_operation")

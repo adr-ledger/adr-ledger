@@ -76,6 +76,27 @@ outcome = recorded_action(
 outcome.value, outcome.intent, outcome.result
 ```
 
+### require_confirmation: per-action user confirmation for high-risk actions {#confirmation}
+
+```python
+from adr_ledger import require_confirmation, ActionNotConfirmedError, FailClosedError
+
+try:
+    out = require_confirmation(
+        client, lambda handle, headers, confirmed: api.book(confirmed["parameters"], headers),   # run with the confirmed parameters
+        confirm=lambda req: {"approved": ui.ask(req["content"]), "confirmer_id": user_id, "method": "in_app_dialog"},
+        provider_response=msg,   # optional: the model response that proposed the action; its request ids go into the intent
+        action_class="payment", risk_tier=3, tool_name="book_ticket", parameters=params,
+        amount="1400", currency="TWD", counterparty="THSR", trace_id=tool_call_id,
+    )
+except ActionNotConfirmedError as e:   # e.outcome: rejected / timeout / error / mismatch; not executed, still recorded
+    ...
+except FailClosedError:                # confirmed, but ADR Ledger unavailable: the payment is still blocked
+    ...
+```
+
+Same rules as TypeScript (see [requireConfirmation](sdk-typescript.md#confirmation)): `payment`, `order` and `delete` need confirmation by default (`action_classes=` to change); `timeout` is in seconds, default 120; the confirmation content is built from the real parameters and bound by hash, and a mismatch is never executed; **a UI confirmation is not an authorization**. Upstream request ids: `provider_request_ids(response)`; `recorded_action(..., provider_response=msg)` works too.
+
 ## Methods {#methods}
 
 | Python | TypeScript |
@@ -93,7 +114,7 @@ outcome.value, outcome.intent, outcome.result
 | `close()` (or `with`) | `close` |
 | `escrow_pending()`, `flush_escrow()`, `export_escrow(h)`, `escrow_recipient_key_id` | same names in camelCase |
 
-`RecordHandle` and `FlushReport` are dataclasses with the same fields as in TypeScript. Error classes: `FailClosedError`, `LedgerRejectedError`, `StoreWriteError`, `RecordInputError`, `ReceiptInvalidError` - see [Errors](errors.md#sdk).
+`RecordHandle` and `FlushReport` are dataclasses with the same fields as in TypeScript. Error classes: `FailClosedError`, `LedgerRejectedError`, `StoreWriteError`, `RecordInputError`, `ReceiptInvalidError`, `ActionNotConfirmedError` (v0.1.8) - see [Errors](errors.md#sdk).
 
 Other exports: `content_hash`, `coerce_numbers`, `es_number_str`, `canonicalize`, `compute_record_hash`, `new_record_secret`, `derive_salt`, `derive_field_key`, `DEFAULT_FAIL_POLICY`, `SDK_VERSION`.
 

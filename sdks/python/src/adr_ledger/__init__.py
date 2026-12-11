@@ -20,6 +20,7 @@ from .errors import (
     ReceiptInvalidError,
     RecordInputError,
     StoreWriteError,
+    ActionNotConfirmedError,
 )
 from .jcs import canonicalize, canonicalize_to_string
 from .numbers import coerce_numbers, es_number_str
@@ -32,6 +33,15 @@ from .reconcile import (
     reconcile_tag,
     with_reconcile,
 )
+# v0.1.8 (additive): per-action confirmation for high-risk actions, upstream request ids
+from .confirm import (
+    DEFAULT_CONFIRM_ACTION_CLASSES,
+    canonical_hash,
+    confirmation_binding,
+    confirmation_content_problems,
+    require_confirmation,
+)
+from .upstream import provider_request_ids, with_provider_ids
 from .escrow import EscrowError, escrow_key_id, generate_escrow_key_pair, open_escrow, seal_escrow, seal_escrow_padded
 
 __all__ = [
@@ -41,5 +51,6 @@ __all__ = [
     "es_number_str", "STORE_FORMAT", "LedgerError", "StoreWriteError", "RecordInputError", "CanonicalizationError",
     "FailClosedError", "LedgerRejectedError", "ReceiptInvalidError", "recorded_action", "RecordedActionOutcome",
     "reconcile_tag", "mcp_call_digest", "mcp_outcome_digest", "reconcile_fields_for_call", "reconcile_fields_for_outcome",
-    "with_reconcile", "EscrowError", "escrow_key_id", "generate_escrow_key_pair", "open_escrow", "seal_escrow", "seal_escrow_padded",
+    "with_reconcile", "ActionNotConfirmedError", "require_confirmation", "DEFAULT_CONFIRM_ACTION_CLASSES", "canonical_hash",
+    "confirmation_binding", "confirmation_content_problems", "provider_request_ids", "with_provider_ids", "EscrowError", "escrow_key_id", "generate_escrow_key_pair", "open_escrow", "seal_escrow", "seal_escrow_padded",
 ]

@@ -34,6 +34,7 @@ npm ci --prefix examples
 | MCP (server / client side) | `@modelcontextprotocol/sdk`, `@adr-ledger/mcp-interceptor` | Scripted tool_use; client and server connected by an in-memory transport |
 | Plain HTTP (curl) | Only `@adr-ledger/core` for local hashing and signing | No model |
 | Python (Anthropic Python SDK) | `anthropic` 2.18.0 (real) plus `adr_ledger` | The same recorded responses replayed through an httpx MockTransport |
+| Per-action confirmation (AI booking agent) | `@adr-ledger/sdk` `requireConfirmation` | Scripted tool_use; the user is simulated with `--answer yes\|no\|edited\|timeout` |
 
 ```bash Run (repo root; an optional second argument sets the output folder)
 npx tsx examples/anthropic-tool-use/agent.ts examples/adrl-dev.json
@@ -42,6 +43,7 @@ npx tsx examples/langgraph/agent.ts examples/adrl-dev.json
 npx tsx examples/mcp/agent.ts examples/adrl-dev.json --mode server  # or --mode client
 bash examples/http-curl/run.sh examples/adrl-dev.json
 PYTHONPATH=sdks/python/src python examples/python-anthropic/agent.py examples/adrl-dev.json
+npx tsx examples/confirm-booking/agent.ts examples/adrl-dev.json --answer yes   # or no, edited, timeout
 ```
 
 Each example prints the verifier command when it finishes; output goes to `examples/adrl-<name>-out/`. Every folder has its own README.

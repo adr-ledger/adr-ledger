@@ -7,7 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from adr_ledger import FailClosedError, LedgerClient, RecordInputError, coerce_numbers, content_hash, es_number_str
+from adr_ledger import (
+    ActionNotConfirmedError,
+    FailClosedError,
+    LedgerClient,
+    RecordInputError,
+    canonical_hash,
+    coerce_numbers,
+    confirmation_binding,
+    content_hash,
+    es_number_str,
+    provider_request_ids,
+    require_confirmation,
+)
 from adr_ledger.crypto import derive_salt
 from adr_ledger.encoding import from_hex, to_b64url
 from adr_ledger.store import OriginalStore
@@ -61,8 +73,14 @@ def test_replay_operation_sequence(tmp_path):
                 h = c.record_config(**inp)
             elif o["op"] == "platform_config":
                 h = c.record_platform_config(**inp)
+            elif o["op"] == "intent" and o.get("provider_response"):
+                h = c.record_intent(**{**inp, **provider_request_ids(o["provider_response"])})
             elif o["op"] == "intent":
                 h = c.record_intent(**inp)
+            elif o["op"] == "confirm":
+                d = o["decision"]
+                extra = {"summary": o["summary"]} if o.get("summary") else {}
+                h = require_confirmation(c, lambda *a, v=o.get("run_value"): v, confirm=lambda req, d=d: d, **extra, **inp).intent
             elif o["op"] == "result":
                 h = c.record_result(handles[o["intent_op"]], **inp)
             elif o["op"] == "heartbeat":
@@ -73,6 +91,9 @@ def test_replay_operation_sequence(tmp_path):
             errors.append(None)
         except FailClosedError as e:
             handles.append(e.handle)
+            errors.append(type(e).__name__)
+        except ActionNotConfirmedError as e:
+            handles.append(e.intent)
             errors.append(type(e).__name__)
     c.close()
     assert errors == FIX["errors"]
@@ -107,3 +128,12 @@ def test_reconcile_matches_ts():
     assert "reconcile_tag" not in reconcile_fields_for_call(None, "t", "ping")
     merged = with_reconcile({"tool_name": "x", "ext": {"mine": 1}}, f)
     assert merged["ext"] == {"mine": 1, "adr_reconcile": f["ext"]["adr_reconcile"]} and merged["trace_id"] == "trace-0001"
+
+
+def test_provider_ids_and_confirmation_bindings_match_ts():
+    """v0.1.8: upstream request id extraction and the confirmation binding (core confirmationBinding) equal the TS values."""
+    for x in FIX["provider_ids"]:
+        assert provider_request_ids(x["input"]) == x["ids"]
+    for x in FIX["confirmation_bindings"]:
+        assert confirmation_binding(x["input"]) == x["binding"]
+        assert canonical_hash(confirmation_binding(x["input"])) == x["hash"]

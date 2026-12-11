@@ -88,6 +88,14 @@ export interface IntentInput extends OptionalPlaintext, HashedExtras {
   parent_action_seq?: number;
   pre_state_hash?: string;
   /**
+   * v0.1.8（只新增）：上游模型或平台 API 回傳的請求編號（雜湊欄位，「脈絡」群組；ADR Ledger 看不到）。
+   * 出事時可與上游自己的紀錄交叉比對；ADR Ledger 不向上游查證，只固定此編號不晚於何時已被記錄。
+   * 取法見 providerRequestIds()：provider_request_id ＝ request-id／x-request-id 標頭、AWS requestId；
+   * provider_response_id ＝ 回應本文的 id（msg_…、chatcmpl-…、resp_…）。
+   */
+  provider_request_id?: string;
+  provider_response_id?: string;
+  /**
    * 平台模式（只新增）：本次執行時雲端代理人平台回報的代理人版本／模型版本。進 intent 的雜湊欄位
    * platform_name / platform_agent_id / platform_agent_version（未給 name / id 時沿用最近一次 recordPlatformConfig）；
    * model_id / model_version 有給時取代設定中的值（記「實際跑的」）。
@@ -137,6 +145,9 @@ export interface ResultInput extends OptionalPlaintext, HashedExtras {
   action_class?: ActionClass;
   trace_id?: string;
   session_id?: string;
+  /** v0.1.8：動作本身呼叫之上游 API（例：金流、訂票平台）回傳之請求編號；同 IntentInput。 */
+  provider_request_id?: string;
+  provider_response_id?: string;
 }
 
 export interface ConfigInput extends HashedExtras {

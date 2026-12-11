@@ -86,7 +86,8 @@ phase 對應之必填欄位以外，與該 phase 無關之欄位**不得**出現
 | 委派 | `requesting_agent_id` `parent_event_hash` `delegation_token_hash` `delegated_scope` |
 | 動作 | `tool_name` `endpoint` `parameters` `amount` `currency` `counterparty` |
 | 狀態 | `pre_state_hash` `post_state_hash` `result_status` `result_payload_hash` `error` |
-| 脈絡 | `trace_id` `session_id` `parent_action_seq` `input_summary_hash` `error_correction_detail` |
+| 脈絡 | `trace_id` `session_id` `parent_action_seq` `input_summary_hash` `error_correction_detail`；v0.1.8 增補：`provider_request_id` `provider_response_id`（上游請求編號，見 §8） |
+| 確認（v0.1.8；**不屬授權**） | `confirmation_outcome` `confirmation_method` `confirmation_requested_at` `confirmation_time` `confirmer_id` ◇ `confirmation_content` `confirmation_content_hash` `confirmation_binding_hash` `confirmation_error`（高風險動作逐筆確認，見 §7） |
 | incident_notice | `discovered_at` `notified_at` `notified_party` `notice_content_hash` `related_record_hashes` |
 
 - 金額、ID 必須為字串。
@@ -125,6 +126,7 @@ phase 對應之必填欄位以外，與該 phase 無關之欄位**不得**出現
 | `reconcile_tag` 啟用（2026-12-08；只新增，`schema_version` 仍為 `"0.1"`） | 公式：`pair = HMAC-SHA256(K, "adr/reconcile/pair\n" ‖ NFC(trace_id))[0..16)`、`content = HMAC-SHA256(K, "adr/reconcile/content\n" ‖ NFC(trace_id) ‖ "\n" ‖ 內容摘要hex)[0..16)`、`reconcile_tag = hex(pair ‖ content)`；K＝租戶持有之對帳金鑰（≥32 bytes，ADR Ledger 不持有）。core `reconcileTag()`。只限 intent／result；未開啟之租戶送來一律 422 `optional_field_disabled`（v0.1.1 統一為與 `data_categories` 等選用欄位相同；原 `schema_invalid`）。`schemas/record.intent／result.schema.json` 自 v0.1.1 列出此欄（產生器增列；收件端仍先檢查格式後剝除再以 v0.1 schema 驗證）。開啟後 ADR Ledger 多持有一列明文：ADR Ledger 只能據以判斷「兩筆屬同一呼叫、內容是否相同」，無法回推 trace_id 或參數 |
 | 數值只收安全整數 | — |
 | phase 專屬欄位限制 | 依 §5.4「表外資料一律不收」之精神，避免無意義明文 |
+| 逐筆確認、上游請求編號（v0.1.8，2026-12-11；只新增雜湊欄位，`schema_version` 仍為 `"0.1"`，送件 schema、明文列舉、`record_hash` 公式不變） | 高風險動作執行前之使用者逐筆確認須可事後證明（防誤操作、保險核保）；上游模型／平台 API 之請求編號供與上游紀錄交叉比對。兩者都含客戶自有之識別與內容，依 §2.1「明文不收自由文字」只放雜湊欄位；ADR Ledger 端以既有明文列舉（`approval_kind` 等）申報即可。見 §7、§8 |
 | 平台模式雜湊欄位（v0.1.4，2026-12-09；只新增，`schema_version` 仍為 `"0.1"`，送件 schema 不變） | 代理人建在雲端代理人平台時，入口須記「平台 API 設定變更」與「執行時平台回報之版本」；平台代理人識別碼、alias、版本號屬客戶在平台上的自有識別，依 §2.1「明文不收自由文字」只放雜湊欄位，ADR Ledger 不收明文，平台持有資料清單無須補列。見 §6 |
 
 ## 6. 平台模式（v0.1.4 增補）
@@ -144,3 +146,64 @@ phase 對應之必填欄位以外，與該 phase 無關之欄位**不得**出現
 - **版本跳動但無對應設定紀錄**：intent 之 `platform_agent_id`／`platform_agent_version` 與該筆 `config_hash` 所指 config 不同，即表示代理人當下跑的設定版本未經 SDK 記錄（典型：有人在平台主控台手動修改；主控台修改沒有 API 請求可記）。ADR Ledger 看不到這些欄位，故由持有原文者判讀：SDK 於記錄當下發 `platform_version_unrecorded` 事件；驗證器三段比對以 `compare.platform[intent#n]` 標示「≠不同」並附固定說明（不影響驗證結論，結論只回答紀錄是否完整、未被改）；證明書之設定串接主張附同一說明（spec 06-certificate）。
 - 欄位級部分揭露（◇）照 §2.2 既有規則，排 demo 後。
 
+
+## 7. 高風險動作逐筆確認（v0.1.8 增補）
+
+付款、訂購、刪除等高風險動作，代理人執行前取得使用者逐筆確認（介面對話框、聊天回覆、推播等），確認紀錄寫入該筆 intent 之完整紀錄。只新增雜湊欄位（§2.2「確認」群組）；送件紀錄、schema、明文列舉、`record_hash` 公式皆不變。實作：core `confirmation.ts`（`confirmationBinding`、`confirmationContentProblems`、`confirmationDeclaredProblems`、`declaresConfirmation`、`canonicalHash`）；SDK `requireConfirmation`／`require_confirmation`（sdks/README.md §11）；驗證器組「6. 逐筆確認」；證明書主張 `S<seq>-confirmation`（06 §3）。TS／Python 逐位元一致：`sdks/testdata/cross-lang.json`（`confirm` 操作與 `confirmation_bindings`）。
+
+**確認不是授權**（IETF draft-ietf-wimse-aims-00 §10.7：「the agent MUST NOT treat local UI confirmation alone as sufficient authorization」）。確認紀錄一律放「確認」群組，**不得**寫入「授權」群組（`approver_id`、`approval_method`、`approval_time`、`approval_token_hash`、`grant_ref` …）；授權伺服器另核發 grant 者，grant 照舊記於授權群組。
+
+### 7.1 明文申報（既有列舉，語意不變）
+
+| 確認結果 | `human_in_loop` | `approval_kind` | `error_correction_offered` |
+|---|---|---|---|
+| `approved` | `approved_this_action` | `ui_confirmation`（另有授權伺服器 grant 時 `authz_grant`） | `confirm_step` |
+| `rejected`、`mismatch` | `human_present` | `none`（另有 grant 時 `authz_grant`） | `confirm_step` |
+| `timeout`、`error` | `none` | `none`（另有 grant 時 `authz_grant`） | `confirm_step` |
+
+既有列舉已區分「使用者介面逐筆確認」（`ui_confirmation`）與「授權伺服器核發」（`authz_grant`），本版不改列舉。限制：同一筆兼有 grant 與逐筆確認時明文只能申報 `authz_grant`，逐筆確認只能由 `human_in_loop = approved_this_action`、`error_correction_offered = confirm_step` 與原文看出；未確認之原因（拒絕、逾時、出錯、內容不符）在明文上只能粗分為 `human_present`／`none`，細項只見於原文 `confirmation_outcome`。如需於 ADR Ledger 端分辨，須下一個 `spec` 版本新增明文列舉值（列為待決）。
+
+### 7.2 雜湊欄位
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `confirmation_outcome` | enum | `approved` / `rejected` / `timeout` / `error` / `mismatch`；只有 `approved` 執行動作，其餘一律不執行，並另記 result（`result_status: "not_executed"`、`error: "confirmation_<outcome>"`） |
+| `confirmation_method` | string | 確認方式（客戶自訂，例 `in_app_dialog`、`chat_reply`、`sms_otp`；預設 `callback`） |
+| `confirmation_requested_at`、`confirmation_time` | RFC 3339 | 送出確認請求、得到結果之時間（客戶端時鐘） |
+| `confirmer_id` ◇ | string | 確認者識別（客戶自有代碼；選填） |
+| `confirmation_content` | object | 實際顯示給使用者的內容（金額、幣別、對象、工具、摘要等；數字依 §3 轉換） |
+| `confirmation_content_hash` | hex64 | `canonicalHash(confirmation_content)` |
+| `confirmation_binding_hash` | hex64 | `canonicalHash(confirmationBinding(動作欄位))`，確認當下以**實際要執行的參數**計算 |
+| `confirmation_error` | string | 未確認之說明（逾時、例外訊息、不符之欄位） |
+
+### 7.3 綁定（防「確認的和執行的不同」）
+
+```
+canonicalHash(v)        = SHA-256( JCS( NFC(v) ) )                  # 小寫 hex；v 須已符合 jcs-1/nfc
+confirmationBinding(r)  = { action_class, tool_name, endpoint?, amount?, currency?, counterparty?, parameters_hash? }
+                          # 各值為字串：字串照原樣，其他取其 JCS 文字；null／缺者略過
+                          # parameters_hash = canonicalHash(r.parameters)
+```
+
+- SDK 於呼叫確認回呼前以實際參數計算綁定；確認後：①顯示內容中出現之綁定欄位須同值，金額、幣別、對象若存在則**必須顯示**；②等候確認期間參數被改（綁定重算不同）→ `mismatch`。不符即不執行。動作以確認當時之參數快照執行，紀錄之 `parameters` 即該快照。
+- 驗證器（持有原文、檢查 1 通過時）：`confirm.declared`——明文申報依 §7.1 與 `confirmation_outcome` 相符；`confirm.binding`——`confirmation_content_hash`、`confirmation_binding_hash` 重算相符且內容與綁定一致。`approved` 而不符為 ✗（紀錄內部矛盾：申報已確認，確認內容卻與執行參數不同）；未確認者照實列出比對結果、不判 ✗。兩項無原文時「未驗」、不列入必要項。
+
+### 7.4 保留名稱（v2 使用者端收據預留；**未啟用**）
+
+使用者端收據初版設計規劃 v2 將確認按鈕移入 ADR Ledger 提供之 iframe 元件，屆時需下列名稱；將隨 `schema_version` 0.2 一併定義，**不屬本版**。本版只保留名稱：
+
+| 名稱 | 種類 | 本版處置 |
+|---|---|---|
+| `adr_widget_confirmation` | `approval_kind` 之列舉值 | 不在現行列舉；送件出現即依 schema 拒收（422 `schema_invalid`） |
+| `user_confirm` | `phase` 之列舉值 | 不在現行列舉；送件出現即拒收（同上） |
+| `user_confirm_hash` | 雜湊欄位名 | 不得出現於完整紀錄（SDK 組紀錄時 `RecordInputError`）；作為明文欄位亦不在白名單，送件出現即拒收 |
+
+相容設計：v2 之 `user_confirm_hash` 計算方式預定與本版 `confirmation_content_hash` 相同（`canonicalHash(確認內容)`，§7.3），確認內容之鍵名沿用本版（`action_class`、`tool_name`、`endpoint`、`amount`、`currency`、`counterparty`、`summary`；綁定另含 `parameters_hash`），使同一確認畫面在 v0.1.8（客戶自建畫面）與 v2（ADR Ledger 元件）得出相同雜湊。core 以 `RESERVED_CONFIRMATION_NAMES` 列出這三個名稱。
+
+## 8. 上游請求編號（v0.1.8 增補）
+
+`provider_request_id`：上游模型或平台 API 之請求層級編號（Anthropic `request-id`、OpenAI `x-request-id` 標頭，兩家 SDK 掛在回應之 `_request_id`；AWS `$metadata.requestId`／boto3 `ResponseMetadata.RequestId`，例 Bedrock）。`provider_response_id`：回應本文之 `id`（`msg_…`、`chatcmpl-…`、`resp_…`）。皆為字串（1–512 字元），放「脈絡」群組——屬單次呼叫之識別（同 `trace_id`），不是設定層級之「主體」欄位；供應商名稱沿用 `model_provider`。intent 記提出此動作之模型回應；result 可記動作本身所呼叫之上游 API（例：金流、訂票平台）。
+
+- ADR Ledger 不收明文。驗證器於原文通過檢查 1 時列出（報告 `upstream_ids`，不影響結論）。
+- **ADR Ledger 不向上游查證**此編號，只固定「此編號不晚於收件時間（及其後之時戳／錨定時間）已被記錄、事後無法替換」；出事時持有人持編號向上游調閱其紀錄交叉比對。
+- SDK：`providerRequestIds(response)`／`provider_request_ids(response)` 擷取；`recordedAction`／`requireConfirmation` 之 `providerResponse`／`provider_response` 選項自動記入 intent（intent 已自行給值者不覆蓋）。

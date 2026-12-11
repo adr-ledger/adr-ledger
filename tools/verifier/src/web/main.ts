@@ -1,7 +1,8 @@
 // 離線網頁版：與 CLI 共用 verify.ts／format.ts／texts.ts。不發任何網路請求。
 
 import { verifyFiles, VERIFIER_VERSION, type CaseReport, type CheckResult } from '../verify.js';
-import { allChecks, caseStatus, COMPARE_MARK, headerWarnings, verdictExplanation, verdictHeadline } from '../format.js';
+import { allChecks, caseStatus, COMPARE_MARK, headerWarnings, upstreamLine, verdictExplanation, verdictHeadline } from '../format.js';
+import { UPSTREAM_NOTE } from '../confirmation.js';
 import { COMPARE_NOTE } from '../compare.js';
 import { hasVersionLinks, VERSION_NOTE } from '../versions.js';
 import { parseHeadersJson, parseTsaRootFile } from '../l2l3.js';
@@ -168,6 +169,15 @@ function renderReport(r: CaseReport) {
       li.append(el('span', { class: `cmp cmp-${f.status}` }, COMPARE_MARK[f.status]), el('span', {}, el('b', {}, f.title), ' ', el('span', { class: 'd' }, f.detail)));
       ul.append(li);
     }
+    card.append(ul);
+    card.style.marginBottom = '16px';
+    out.append(card);
+  }
+  if (r.upstream_ids?.length) {
+    const card = el('article', { class: 'item upstream', 'data-item': 'upstream_ids' });
+    card.append(el('header', {}, el('h3', {}, '上游請求編號（供向模型／平台供應商調閱比對）'), el('div', { class: 'note' }, UPSTREAM_NOTE)));
+    const ul = el('ul', { class: 'checks' });
+    for (const u of r.upstream_ids) ul.append(el('li', { 'data-upstream': u.record }, el('span', { class: 'd mono' }, upstreamLine(u))));
     card.append(ul);
     card.style.marginBottom = '16px';
     out.append(card);

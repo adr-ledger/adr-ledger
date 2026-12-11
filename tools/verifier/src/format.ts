@@ -7,6 +7,13 @@ import { KEY_PROTECTION_NOTE } from './certificate.js';
 import type { CaseReport, CheckResult } from './verify.js';
 import { COMPARE_NOTE, type CompareStatus } from './compare.js';
 import { hasVersionLinks, VERSION_NOTE, VERSION_STATUS_TEXT, type CertificateVersion } from './versions.js';
+import { UPSTREAM_NOTE, type UpstreamId } from './confirmation.js';
+
+/** 上游請求編號一行（v0.1.8） */
+export function upstreamLine(u: UpstreamId): string {
+  const ids = [u.provider_request_id ? `請求編號 ${u.provider_request_id}` : '', u.provider_response_id ? `回應編號 ${u.provider_response_id}` : ''].filter(Boolean).join('、');
+  return `${u.record}${u.model_provider ? `（${u.model_provider}）` : ''}：${ids}；ADR Ledger 收件 ${u.received_at}`;
+}
 
 /** 三段比對之標示（不是檢查結果：不用 ✓／✗，以免與驗證結論混淆） */
 export const COMPARE_MARK: Record<CompareStatus, string> = { same: '＝相同', differs: '≠不同', within: '≤範圍內', exceeds: '＞超出', unknown: '？無法比對' };
@@ -182,6 +189,12 @@ export function formatText(r: CaseReport, opts: { legend?: boolean } = {}): stri
     for (const f of r.comparison) L.push(`      ${COMPARE_MARK[f.status]} ${f.title} — ${f.detail}`);
     L.push('');
   }
+  if (r.upstream_ids?.length) {
+    L.push('■ 上游請求編號（供向模型／平台供應商調閱比對）');
+    L.push(`  ${UPSTREAM_NOTE}`);
+    for (const u of r.upstream_ids) L.push(`      ${upstreamLine(u)}`);
+    L.push('');
+  }
   for (const x of r.ignored_inputs) L.push(`（略過 ${x.name}：${x.reason}）`);
   L.push(verdictHeadline(r));
   for (const s of verdictExplanation(r)) L.push(`  ${s}`);
@@ -191,6 +204,7 @@ export function formatText(r: CaseReport, opts: { legend?: boolean } = {}): stri
     for (const g of GROUP_ORDER) {
       if (g === 'format') continue;
       if (g === 'chain' && !r.chain.length) continue;
+      if (g === 'confirmation' && !r.items.some((i) => i.checks.some((c) => c.group === 'confirmation'))) continue;
       if (g === 'crosscheck' && !r.crosscheck.length) continue;
       if ((g === 'certificate' || g === 'custody') && !r.certificates.length) continue;
       L.push(`  ${groupLabel(g)}`);

@@ -13,6 +13,7 @@ import { runAnthropicAgent } from '../anthropic-tool-use/agent.js';
 import { runOpenAIAgent } from '../openai-agents/agent.js';
 import { runLangGraphAgent } from '../langgraph/agent.js';
 import { reconcileReport, runMcpAgent } from '../mcp/agent.js';
+import { runBookingAgent } from '../confirm-booking/agent.js';
 
 // ------------------------------------------------------------------ no external network
 const outbound: string[] = [];
@@ -172,6 +173,71 @@ try {
     });
     await test(`${name}（fail-closed）`, () => failClosed(name, runner as any));
   }
+
+  // ---------------------------------------------------------------- v0.1.8 上游請求編號（Anthropic 範例）
+  await test('anthropic-tool-use（上游請求編號）', async () => {
+    const { cfg, dir } = await fresh('anthropic-upstream');
+    const r = await runAnthropicAgent(cfg, join(dir, 'agent.sqlite'));
+    try {
+      const recs = r.log.records();
+      const intents = r.log.tools.map((t) => r.client.exportOriginal(t.intent!.record_hash).record as Record<string, unknown>);
+      check(intents.every((x) => typeof x.provider_request_id === 'string' && String(x.provider_request_id).startsWith('req_offline_') && String(x.provider_response_id).startsWith('msg_')), 'anthropic-tool-use：intent 原文記下 request-id 標頭與 msg.id（雜湊欄位）', JSON.stringify(intents.map((x) => [x.provider_request_id, x.provider_response_id])));
+      const files = await exportForVerifier(cfg, r.client, recs, join(dir, 'out'));
+      const v = verify(files);
+      const ups = JSON.parse(v.stdout).upstream_ids as Array<{ record: string; provider_request_id?: string }>;
+      check(v.verdict === 'consistent' && ups.length === 2 && ups.every((u) => u.record.startsWith('intent#') && u.provider_request_id?.startsWith('req_offline_')), 'anthropic-tool-use：驗證器列出上游請求編號（不影響結論）', JSON.stringify(ups));
+    } finally {
+      await r.client.close();
+    }
+  });
+
+  // ---------------------------------------------------------------- v0.1.8 高風險動作逐筆確認（AI 訂票代理人）
+  const confirmGroup = (stdout: string) =>
+    (JSON.parse(stdout).items as Array<{ phase?: string; checks: Array<{ id: string; group: string; status: string }> }>).flatMap((i) => i.checks.filter((c) => c.group === 'confirmation').map((c) => `${c.id}:${c.status}`));
+  for (const answer of ['yes', 'no', 'edited', 'timeout'] as const) {
+    await test(`confirm-booking（${answer}）`, async () => {
+      const { cfg, dir } = await fresh(`confirm-${answer}`);
+      const r = await runBookingAgent(cfg, join(dir, 'agent.sqlite'), answer);
+      try {
+        const expected = { yes: 'approved', no: 'rejected', edited: 'mismatch', timeout: 'timeout' }[answer];
+        const executed = answer === 'yes';
+        check(r.outcome === expected && r.api.calls.length === (executed ? 1 : 0), `confirm-booking（${answer}）：確認結果 ${expected}、訂票 API ${executed ? '執行 1 次' : '未執行'}`, `${r.outcome} calls=${r.api.calls.length}`);
+        const rec = r.client.exportOriginal(r.intent!.record_hash).record as Record<string, unknown>;
+        const res = r.client.exportOriginal(r.result!.record_hash).record as Record<string, unknown>;
+        check(
+          r.intent?.status === 'submitted' && r.result?.status === 'submitted' && rec.confirmation_outcome === expected && rec.error_correction_offered === 'confirm_step' && rec.approval_kind === (executed ? 'ui_confirmation' : 'none') && res.result_status === (executed ? 'success' : 'not_executed'),
+          `confirm-booking（${answer}）：intent（確認紀錄）與 result 皆 submitted；明文 approval_kind=${executed ? 'ui_confirmation' : 'none'}、result ${executed ? 'success' : 'not_executed'}`,
+          JSON.stringify([rec.confirmation_outcome, rec.approval_kind, res.result_status]),
+        );
+        if (executed) check(r.api.calls[0]!.headers['X-Attest-Seq'] === `${cfg.logId}/${r.intent!.seq}` && rec.provider_request_id === 'req_offline_booking_1', 'confirm-booking（yes）：訂票 API 收到 X-Attest-Seq＝intent 收據；intent 記下模型回應之請求編號');
+        const files = await exportForVerifier(cfg, r.client, { '00-config': r.config!.record_hash, '01-intent': r.intent!.record_hash, '02-result': r.result!.record_hash }, join(dir, 'out'));
+        const v = verify(files);
+        const cg = confirmGroup(v.stdout);
+        check(v.code === 0 && v.verdict === 'consistent' && JSON.stringify(cg) === JSON.stringify(['confirm.declared:pass', 'confirm.binding:pass']), `confirm-booking（${answer}）：驗證器「一致」、6. 逐筆確認兩項 ✓`, `exit ${v.code} ${v.verdict} ${JSON.stringify(cg)}`);
+        if (executed) {
+          // 竄改：把原文中確認畫面的金額改掉（同時重算 content hash 也沒用——record_hash 會先不符）→ 不一致
+          const f = files.find((x) => x.endsWith('01-intent.original.json'))!;
+          const o = JSON.parse(readFileSync(f, 'utf8'));
+          o.record.confirmation_content.amount = '14000';
+          writeFileSync(f, JSON.stringify(o));
+          const vb = verify(files);
+          check(vb.code === 1 && vb.verdict === 'inconsistent', 'confirm-booking：竄改原文中確認畫面金額 → 「不一致」exit 1', `exit ${vb.code} ${vb.verdict}`);
+        }
+      } finally {
+        await r.client.close();
+      }
+    });
+  }
+  await test('confirm-booking（ledger 停機）', async () => {
+    const { cfg, dir } = await fresh('confirm-down');
+    const r = await runBookingAgent(cfg, join(dir, 'agent.sqlite'), 'yes', { fetch: unreachableFetch, ledgerKeys: cfg.ledgerKeys });
+    try {
+      const rec = r.client.exportOriginal(r.intent!.record_hash).record as Record<string, unknown>;
+      check(r.outcome === 'fail_closed:unavailable' && r.api.calls.length === 0 && rec.confirmation_outcome === 'approved' && r.intent?.status === 'queued', 'confirm-booking（ledger 停機）：使用者已確認，付款仍依 fail-closed 擋下（訂票 API 0 次），intent 入佇列', `${r.outcome} calls=${r.api.calls.length}`);
+    } finally {
+      await r.client.close();
+    }
+  });
 
   // ---------------------------------------------------------------- MCP: server／client 兩種掛法
   for (const mode of ['server', 'client'] as const) {
