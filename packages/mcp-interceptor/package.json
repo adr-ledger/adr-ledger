@@ -51,7 +51,7 @@
     "@adr-ledger/core": "0.1.0-preview.1",
     "@adr-ledger/sdk": "0.1.0-preview.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "publishConfig": {
     "access": "public",
