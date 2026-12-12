@@ -2,7 +2,7 @@ name: Publish
 
 # Manual only. Publishes the open-source packages to npm and PyPI.
 #   - npm:  @adr-ledger/core, @adr-ledger/sdk, @adr-ledger/mcp-interceptor, @adr-ledger/verifier
-#           (dist-tag "preview" from each package's publishConfig; signed provenance)
+#           (dist-tags "preview" and "latest"; signed provenance)
 #   - PyPI: adr-ledger-sdk (Trusted Publishing, no stored token)
 # Versions that already exist on the registry are skipped, so re-running is safe.
 # dry_run (default true) builds and packs everything but uploads nothing.
@@ -64,10 +64,12 @@ jobs:
               continue
             fi
             if [ "$DRY_RUN" = "true" ]; then
-              (cd "$dir" && npm publish --dry-run)
+              (cd "$dir" && npm publish --dry-run --access public --tag preview)
             else
-              (cd "$dir" && npm publish --provenance)
-              echo "published $name@$version"
+              (cd "$dir" && npm publish --provenance --access public --tag preview)
+              # docs install with @preview; also point latest at it so a bare install works
+              npm dist-tag add "$name@$version" latest
+              echo "published $name@$version (dist-tags: preview, latest)"
             fi
           done
 
