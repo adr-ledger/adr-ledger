@@ -1,7 +1,7 @@
 ---
 title: Python SDK 參考
 nav: Python SDK
-description: adr-ledger-sdk（Python）參考：LedgerClient 參數、record_* 方法、recorded_action、錯誤類別與加密託管 CLI。與 TypeScript SDK 同名同義。
+description: adr-ledger-sdk（Python）參考：LedgerClient 參數、record_* 方法、recorded_action、錯誤類別與解開舊版託管密文的 CLI。與 TypeScript SDK 同名同義。
 group: integrate
 order: 50
 lede: Python 版與 TypeScript 版同名同義：方法改成 snake_case（record_intent），輸入欄位名完全相同。兩種語言寫的原文庫可以互讀，對同一組輸入產生逐位元相同的紀錄與指紋。
@@ -35,7 +35,7 @@ with LedgerClient(
     ...
 ```
 
-其餘選填參數與 TypeScript 對應（秒為單位）：`vendor_id`、`deployer_id`、`fail_policy`、`ledger_keys`、`timeout=5.0`、`sync_retries=1`、`heartbeat_interval=60.0`、`flush_interval=5.0`、`include_raw_result=True`、`breaker_base=2.0`、`breaker_max=30.0`、`on_event`、`escrow`。各項意義見 [TypeScript SDK](sdk-typescript.md#open)。
+其餘選填參數與 TypeScript 對應（秒為單位）：`vendor_id`、`deployer_id`、`fail_policy`、`ledger_keys`、`timeout=5.0`、`sync_retries=1`、`heartbeat_interval=60.0`、`flush_interval=5.0`、`include_raw_result=True`、`breaker_base=2.0`、`breaker_max=30.0`、`on_event`。各項意義見 [TypeScript SDK](sdk-typescript.md#open)。
 
 ## 記一次動作 {#record}
 
@@ -112,7 +112,7 @@ except FailClosedError:                # 已確認，但 ADR Ledger 不可用：
 | `export_original(hash)`、`export_evidence(hash)`、`export_all(dir)` | `exportOriginal`、`exportEvidence`、`exportAll` |
 | `fetch_proof_bundle(hash)` | `fetchProofBundle` |
 | `close()`（或 `with`） | `close` |
-| `escrow_pending()`、`flush_escrow()`、`export_escrow(h)`、`escrow_recipient_key_id` | 同名 camelCase |
+| `escrow_pending()`、`flush_escrow()`、`export_escrow(h)`、`escrow_recipient_key_id` | 同名 camelCase；v0.1.12 起停用，見[加密託管（已停用）](escrow.md) |
 
 `RecordHandle`、`FlushReport` 為 dataclass，欄位與 TypeScript 相同。錯誤類別：`FailClosedError`、`LedgerRejectedError`、`StoreWriteError`、`RecordInputError`、`ReceiptInvalidError`、`ActionNotConfirmedError`（v0.1.8），意義見[錯誤碼](errors.md#sdk)。
 
@@ -120,7 +120,7 @@ except FailClosedError:                # 已確認，但 ADR Ledger 不可用：
 
 ## 執行緒 {#threads}
 
-心跳與補送是 daemon 執行緒；所有 `record_*` 以同一把鎖序列化，可以從多個執行緒呼叫。加密託管的封裝與上傳在獨立執行緒與獨立 SQLite 連線進行，不阻擋主流程。
+心跳與補送是 daemon 執行緒；所有 `record_*` 以同一把鎖序列化，可以從多個執行緒呼叫。
 
 ## 數字與跨語言一致 {#numbers}
 
@@ -132,9 +132,10 @@ except FailClosedError:                # 已確認，但 ADR Ledger 不可用：
 
 ## 加密託管 CLI {#escrow-cli}
 
+舊版加密託管已於 v0.1.12 停用；這個 CLI 只用來以收件人私鑰解開先前存入的託管密文：
+
 ```bash
-python -m adr_ledger.escrow keygen key.json            # 產生 X25519 金鑰對（私鑰檔 0600）
 python -m adr_ledger.escrow open key.json envelope.json original.json
 ```
 
-詳見[加密託管](escrow.md)。
+詳見[加密託管（已停用）](escrow.md)。

@@ -61,7 +61,7 @@ Once on, signing in needs the 6-digit number from an authenticator app in additi
 Choose "Sign in with Google" and pick an account at Google.
 
 - **First use, no account for that address yet**: during the invitation-only period the address must meet the [sign-up](#signup) conditions; the account is then created without a password (set one later with "Forgot password" if needed).
-- **The address already has an account**: accounts are never merged automatically. The page asks for **that account's password** (plus a code when two-step verification is on); only then are they linked, and a "A sign-in method was added" notice is sent.
+- **The address already has an account**: accounts are never merged automatically. The page asks for **that account's password** (plus a code when two-step verification is on); only then are they linked, and a notice titled "A sign-in method was added" is sent.
 - Signed-in users can also link Google under "Account security" → "Link a Google account".
 - The Google account's e-mail address must be verified by Google.
 - If your company requires "single sign-on only", Google sign-in is refused.

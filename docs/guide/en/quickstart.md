@@ -118,7 +118,6 @@ await client.close();
 - Hook it into your framework: [Framework examples](examples.md) (OpenAI Agents SDK, Anthropic, LangGraph, MCP, plain HTTP, Python)
 - Every option: [TypeScript SDK](sdk-typescript.md), [Python SDK](sdk-python.md)
 - Decide what happens when the service is unreachable: [fail-closed and fail-open](failure-modes.md)
-- Let the business recover originals without the AI vendor: [Encrypted escrow](escrow.md)
 
 ## Installing from packed tarballs (optional) {#packages}
 

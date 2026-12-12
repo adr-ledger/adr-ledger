@@ -35,8 +35,7 @@ Success: 201 with the receipt. Re-sending the same submission: 200 with the same
 |---|---|---|---|
 | `not_found` | 404 | lookups | Not found. Console APIs also answer 404 when you have no access, never revealing whether a record exists |
 | `bad_request` | 400 | query parameters | Malformed parameter |
-| `escrow_conflict` | 409 | `POST /v1/escrow` | A different escrow ciphertext already exists for this record; `details.envelope_sha256` lets you compare |
-| `unknown_recipient_key` | 422 | `POST /v1/escrow` | The recipient public key is not registered |
+| `escrow_format_retired` | 410 | `POST /v1/escrow`, recipient key registration | The legacy encrypted escrow was retired in v0.1.12; nothing is written. See [Encrypted escrow (retired)](escrow.md) |
 | `forbidden` | 403 | console | A co-client (read-only) called an operation reserved for the contracting party |
 | `conflict` / `idempotency_conflict` | 409 | console | State conflict; the same `Idempotency-Key` was sent with different content |
 | `unavailable` | 503 | all | Retry later |
@@ -72,4 +71,4 @@ Fail-open classes do not throw when the service is unreachable: they return a ha
 
 ## Escrow CLI exit codes {#escrow-cli}
 
-`0` success, `2` decryption or check failed, `64` usage error.
+Used to open escrow ciphertext stored before v0.1.12. `0` success, `2` decryption or check failed, `64` usage error.

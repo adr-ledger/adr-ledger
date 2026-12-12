@@ -1,13 +1,13 @@
 ---
 title: Developer docs
 nav: Overview
-description: "ADR Ledger developer docs: quickstart, concepts, TypeScript and Python SDKs, MCP interceptor, encrypted escrow, verifier, REST API, error codes and the data inventory."
+description: "ADR Ledger developer docs: quickstart, concepts, TypeScript and Python SDKs, MCP interceptor, verifier, REST API, error codes and the data inventory."
 group: start
 order: 10
 lede: Record every AI agent action twice - before and after it runs - send only a fingerprint to ADR Ledger, and get a signed receipt back. After an incident, anyone can check the records offline with the open-source verifier. This section is for the engineers doing the integration.
 ---
 
-> [!warn] **Technical preview.** The service is not yet available and the packages are not yet on npm or PyPI. Every command here runs on your own machine: the local development ledger uses a public demo key and a simulated timestamp authority, so the records it produces are **not evidence**.
+> [!warn] **Invitation-only pilot.** The production service is available by invitation only, and the packages are not yet on npm or PyPI. Every command here runs on your own machine: the local development ledger uses a public demo key and a simulated timestamp authority, so the records it produces are **not evidence**.
 
 ## Where to start
 
@@ -57,5 +57,5 @@ ADR Ledger only receives the fingerprint and a few enumerated values (for exampl
 ## What these docs do not cover
 
 - Who is at fault. ADR Ledger makes records impossible to change after the fact; it does not decide who was right, and it does not promise any outcome in a dispute.
-- The quality of the AI itself. It records what the agent did; it does not stop the agent from doing the wrong thing. (The one exception: payments are blocked by default while the service is unreachable - see [fail-closed and fail-open](failure-modes.md).)
+- The quality of the AI itself. It records what the agent did; it does not stop the agent from doing the wrong thing. (The one exception: payments and deletions are blocked by default while the service is unreachable - see [fail-closed and fail-open](failure-modes.md).)
 - Pricing details. See [Pricing](https://adrledger.com/en/#pricing). We are in early partnerships; nothing here is a formal quote.

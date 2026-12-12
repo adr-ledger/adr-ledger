@@ -35,8 +35,7 @@ lede: 送件 API 依固定順序檢查，第一個失敗就回應、不寫入任
 |---|---|---|---|
 | `not_found` | 404 | 查詢類 | 找不到；後台 API 在沒有權限時也一律回 404，不揭露紀錄是否存在 |
 | `bad_request` | 400 | 查詢參數 | 參數格式錯 |
-| `escrow_conflict` | 409 | `POST /v1/escrow` | 這筆已有另一份不同的託管密文；`details.envelope_sha256` 供比對 |
-| `unknown_recipient_key` | 422 | `POST /v1/escrow` | 收件人公鑰未登記 |
+| `escrow_format_retired` | 410 | `POST /v1/escrow`、收件人公鑰登記 | 舊版加密託管已於 v0.1.12 停用，不寫入任何資料；見[加密託管（已停用）](escrow.md) |
 | `forbidden` | 403 | 後台 | 共同客戶（唯讀）呼叫了只有締約方能做的操作 |
 | `conflict`／`idempotency_conflict` | 409 | 後台 | 狀態衝突；同一個 `Idempotency-Key` 送了不同內容 |
 | `unavailable` | 503 | 全部 | 稍後重試 |
@@ -72,4 +71,4 @@ fail-open 類別遇到服務不可用不會拋例外，而是回傳 `status: 'qu
 
 ## 加密託管 CLI 結束碼 {#escrow-cli}
 
-`0` 成功、`2` 解密或檢查失敗、`64` 用法錯誤。
+用於解開 v0.1.12 以前存入的託管密文。`0` 成功、`2` 解密或檢查失敗、`64` 用法錯誤。

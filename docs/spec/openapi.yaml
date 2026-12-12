@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ADR Ledger core evidence service
-  version: 0.1.2
+  version: 0.1.12
   description: |
     Spec v0.1.1 = v0.1 (frozen 2026-12-08) + additive addenda (see docs/spec/README.md 變更紀錄). Intake, append-only Merkle log (RFC 6962), signed receipts,
     STH, inclusion/consistency proofs. Record schemas live in ./schemas (generated from code).
@@ -27,6 +27,11 @@ info:
     (operator job, at least 5 years) or on a data-subject erasure request (identity attested, 30-day public waiting period).
     ADDED: /v1/admin/tenants/{tenant_id}/escrow-retention, /v1/admin/escrow/dsr-verifiers, /v1/admin/escrow/data-subject-requests*;
     POST /v1/records 422 escrow_wrap_unsupported (a new adr-escrow/3 envelope with a deployer wrap; spec 06-escrow §7.12).
+    v0.1.12 (E4, 2026-12-12) retired the batch-5 escrow formats adr-escrow/1 and /2: POST /v1/escrow and
+    POST /v1/admin/tenants/{tenant_id}/escrow-keys answer 410 escrow_format_retired and write nothing; the read paths
+    (GET /v1/escrow*, key list and revocation) keep serving what was stored before. ADDED: GET /v1/dispute-holds (read-only
+    hold check before an SDK deletes local originals); data-subject requests are executed in parts when some records are
+    held (status partially_executed, parts[]), refusal code other_parties_interest (spec 06-escrow §7.13).
 servers:
   - url: http://localhost:8787
 security:
@@ -504,16 +509,17 @@ paths:
                                 requested_by: { enum: [deployer, customer, operator] }
   /v1/escrow:
     post:
-      summary: Upload one escrow envelope (ciphertext only; append-only; idempotent on identical bytes)
+      summary: 'RETIRED in v0.1.12: always 410 escrow_format_retired, nothing written (the batch-5 formats adr-escrow/1 and /2 are no longer accepted; envelopes stored before stay readable through the GET paths). Until v0.1.11: upload one escrow envelope (ciphertext only; append-only; idempotent on identical bytes)'
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/EscrowEnvelope' }
       responses:
-        '201': { description: stored, content: { application/json: { schema: { type: object, properties: { escrow: { $ref: '#/components/schemas/EscrowMeta' } } } } } }
-        '200': { description: idempotent replay (identical envelope already stored) }
-        '403': { description: tenant_mismatch / unknown_agent }
+        '410': { description: 'escrow_format_retired (v0.1.12; every request)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '201': { description: '(until v0.1.11) stored', content: { application/json: { schema: { type: object, properties: { escrow: { $ref: '#/components/schemas/EscrowMeta' } } } } } }
+        '200': { description: '(until v0.1.11) idempotent replay (identical envelope already stored)' }
+        '403': { description: '(until v0.1.11) tenant_mismatch / unknown_agent' }
         '409': { description: 'escrow_conflict (different ciphertext already stored for record_hash + key). details.envelope_sha256 = SHA-256 of the JCS text ADR Ledger holds, details.uploaded_sha256 = SHA-256 of the rejected upload (added; the SDK compares the former with its own envelope and raises escrow_conflict_mismatch)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '422': { description: 'schema_invalid / unknown_recipient_key / escrow_key_revoked (v0.1.4: sealed to a revoked recipient key; details {recipient_key_id, revoked_at, reason}; an identical replay of an envelope stored before the revocation still answers 200)' }
         '503': { description: unavailable (retry the same envelope) }

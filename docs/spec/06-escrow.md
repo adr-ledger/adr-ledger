@@ -2,6 +2,8 @@
 
 > 增補文件：只新增格式與路徑，不改 01–05 任何既有定義（openapi.yaml 開頭已預告「後續批次新增 escrow 路徑」）。依。
 
+> **v0.1.12 起停用（§7.13.1）**：本文件 §1–§6 之原文加密託管格式 `adr-escrow/1`、`/2`（背景上傳、收件人為企業／部署者或客戶金鑰、直送檔案）不再收件——`POST /v1/escrow` 與收件人金鑰登記一律 410 `escrow_format_retired`，SDK 之 `escrow` 選項拒絕啟動。§1–§6 之格式定義保留，供讀取與驗證 v0.1.12 以前存入之資料。原文託管只剩 §7 `adr-escrow/3`。
+
 ## 1. 託管什麼、誰持金鑰
 
 - 託管物＝該筆**完整紀錄原文＋主秘密 m**（01 §1）。以**收件人公鑰**（V+D 為部署者；D-only 為客戶）在客戶端加密。
@@ -284,8 +286,8 @@ HPKE（RFC 9180）base mode、single-shot：
 | 2 驗身分 | 身分驗證人（營運者人員；Ed25519 公鑰以 `POST /v1/admin/escrow/dsr-verifiers` 登記，公開事件 `data_subject_verifier_registered`） | 人工核對身分文件後，以 `signing_input("escrow_dsr_identity", core)` 簽章送 `…/{request_id}/identity {verifier_id, signature}`。`core = {request_id, kind: "data_subject_erasure", tenant_id, record_hashes, ground, identity_evidence_sha256}`。**程式強制**：缺簽章、簽章不符、驗證人未登記、簽的是另一份 core → 409 `identity_not_verified`，請求停在 `identity_pending`，永遠不能執行 |
 | 3 公開與通知 | ADR Ledger | 簽章通過（冪等）即：公開釋出鏈寫 `data_subject_erasure_requested`（**只含** `request_id`、`record_hashes`、`verifier_id`、`wait_until`、`waiting_days`；不含租戶代碼、請求依據、任何個資）；租戶保管鏈寫同名事件（另帶 `ground`、`identity_evidence_sha256`、公開事件 seq），`parties`＝租戶 owner ∪ 紀錄所載 `vendor_id`／`deployer_id` ∪ 代理人所服務之一方——即通知租戶與紀錄所載相關方（後台可見） |
 | 4 公開等待期 | 任何看得見該紀錄之一方 | **30 日**：驗身分當日不算入，第 1 日為次日，第 30 日 24:00（台北）屆滿，`wait_until`＝第 31 日 00:00（台北）。期間內得依 05-console §4 提出爭議保全通知擋下 |
-| 5 拒絕（得） | 營運者 | `…/{request_id}/refusal {reason_code, reason}`：`retention_necessary`（個資法第 11 條第 3 項但書「因執行職務或業務所必須」；**只適用 `ground = article_11_3`**，第 4 項無此但書）、`identity_not_established`、`not_requesters_data`、`other`。理由全文只存營運者資料庫；公開事件 `data_subject_erasure_refused` 只含 `reason_code`，租戶保管事件另帶 `reason_sha256`。被拒之請求永不執行 |
-| 6 執行 | 營運者（每日排程同輪處理，或 `…/{request_id}/execute`） | 等待期未滿 → 409 `waiting_period`；未驗身分 → 409 `identity_not_verified`；已拒絕 → 409 `conflict`；任一筆被爭議保全涵蓋 → 409 `legal_hold`，租戶保管事件 `data_subject_erasure_held`（`{request_id, notice_ids, record_hashes}`，每一通知一次），保全解除後之下一輪再執行（整份請求一起，不部分執行）；否則以 `basis = data_subject_request`、`requested_by = request_id` 銷毀（§7.7），再寫公開事件 `data_subject_erasure_executed`（`{request_id, record_hashes}`） |
+| 5 拒絕（得） | 營運者 | `…/{request_id}/refusal {reason_code, reason}`：`retention_necessary`（個資法第 11 條第 3 項但書「因執行職務或業務所必須」；**只適用 `ground = article_11_3`**，第 4 項無此但書）、`other_parties_interest`（v0.1.12，紀錄涉及他人權益，限制同前，§7.13.3）、`identity_not_established`、`not_requesters_data`、`other`。理由全文只存營運者資料庫；公開事件 `data_subject_erasure_refused` 只含 `reason_code`，租戶保管事件另帶 `reason_sha256`。被拒之請求永不執行 |
+| 6 執行 | 營運者（每日排程同輪處理，或 `…/{request_id}/execute`） | 等待期未滿 → 409 `waiting_period`；未驗身分 → 409 `identity_not_verified`；已拒絕 → 409 `conflict`；任一筆被爭議保全涵蓋 → 409 `legal_hold`，租戶保管事件 `data_subject_erasure_held`（`{request_id, notice_ids, record_hashes}`，每一通知一次），保全解除後之下一輪再執行（v0.1.11 整份請求一起、不部分執行；**v0.1.12 起改為部分執行**，見 §7.13.2）；否則以 `basis = data_subject_request`、`requested_by = request_id` 銷毀（§7.7），再寫公開事件 `data_subject_erasure_executed`（`{request_id, record_hashes}`） |
 
 - 查詢：`GET /v1/admin/escrow/data-subject-requests/{request_id}`：`status ∈ identity_pending / waiting / due / executed / refused`，附身分驗證、`wait_until`、受通知方、保全、拒絕、執行之紀錄。
 - 公開釋出鏈（§7.6）因此另含：`data_subject_verifier_registered`、`data_subject_erasure_requested`／`_refused`／`_executed`；同樣隨 `custody_head` 錨定、寫入公開鏡像。
@@ -317,3 +319,61 @@ HPKE（RFC 9180）base mode、single-shot：
 | `data_subject_erasure_requested`／`_held`／`_refused` | 租戶（`_held` 只在租戶鏈） | 當事人請求驗身分通過／執行時被保全擋下／被拒絕 |
 | `data_subject_verifier_registered`、`data_subject_erasure_requested`／`_refused`／`_executed` | 公開釋出鏈 | 同上；不含租戶代碼與個資 |
 
+### 7.13 停用舊版託管格式、當事人請求之部分執行與他人權益、本地刪除前檢查保全（v0.1.12 增補，2026-12-12）
+
+> 依據：使用者 12-12 拍板「都用privacy@，1、3、4照建議做」。本節為純增補：`adr-escrow/1`／`/2`／`/3`、紀錄、收據、日誌項目、STH、證明包、證明書格式皆不變；schema 檔與跨語言向量不變；v0.1.12 以前存入之舊格式密文與證明包照舊可讀、可驗。**收件規則收緊**：舊格式新上傳與收件人金鑰新登記改為 410。
+
+#### 7.13.1 停用 `adr-escrow/1`、`/2`
+
+| 項目 | 規則 |
+|---|---|
+| 理由 | 原文統一由第三方保管（§7、`/3`），企業副本已於 v0.1.11 拿掉（§7.12.4）；原文加密託管收件人為企業／部署者金鑰之背景上傳與之相反。停用時無任何客戶使用 |
+| 服務端 | `POST /v1/escrow` 對任何本文一律 **410 `escrow_format_retired`**，不寫任何資料、不寫存取事件；`POST /v1/admin/tenants/{tenant_id}/escrow-keys`（收件人金鑰登記）同樣 410。保留：`GET /v1/escrow`、`GET /v1/escrow/{record_hash}`、`GET /v1/escrow/reconciliation`、`GET /v1/escrow/keys`、金鑰撤銷（§4.1）、後台 `…/records/{seq}/escrow`——只服務已存之舊資料 |
+| SDK | TS `escrow`、Python `escrow=` 選項：設定即拒絕啟動（`RecordInputError`，不靜默忽略）；`flushEscrow`／`flush_escrow`、`exportEscrow`／`export_escrow` 拋 `RecordInputError`；`escrowPending()` 回空、`escrowRecipientKeyId` 回 null。背景工作（`EscrowWorker`）移除；本地原文庫格式不變（`escrow_items` 表保留） |
+| 讀舊資料 | core `openEscrow`、Python `open_escrow`、驗證器 CLI `--escrow`／網頁「解密託管」照舊接受 `/1`、`/2`；core `sealEscrow`／`sealEscrowPadded` 匯出不變（既有匯出不改語意，供測試與向量） |
+| 錯誤碼 | `escrow_format_retired`（410） |
+
+#### 7.13.2 當事人刪除請求之部分執行（修 §7.12.3 第 6 步）
+
+一份請求含多筆而只有部分被爭議保全通知涵蓋時，不再整份一起等待：
+
+1. 等待期滿之執行（排程或 `…/execute`）：先算出尚未銷毀之紀錄；其中被保全涵蓋者**保留**（租戶保管事件 `data_subject_erasure_held`，每一通知一次），其餘以 `basis = data_subject_request` **立即銷毀**（租戶保管事件 `escrow_wraps_destroyed`，另帶 `part`、`retained_record_hashes`）。
+2. 每次有銷毀即為一「部分」（`part` 自 1 起），寫公開事件 `data_subject_erasure_executed`：`{request_id, record_hashes（本次已執行）, retained_record_hashes（仍保留中）, part, complete}`——仍只含請求編號與 record_hash，不含租戶代碼與個資。
+3. 被保留者於保全解除（05-console §8）後之下一輪執行，成為下一部分；全部執行完畢時 `complete: true`，請求狀態 `executed`。期間狀態為 `partially_executed`；查詢回應另帶 `parts[]`（`{part, executed[], retained[], executed_at, custody_seq, public_seq}`）。
+4. 本次無可執行者而仍有保留 → 409 `legal_hold`（`details.held`、`details.executed`＝先前已執行者）。期間另經保存期滿銷毀之紀錄視為已無待執行。
+5. 已部分執行之請求仍得由營運者拒絕其餘部分（§7.12.3 第 5 步）；拒絕後其餘紀錄不再依本請求執行（照舊於保存期滿銷毀）。
+6. 資料庫：migration 090 新增 `escrow.dsr_partial_executions`（只增）；`escrow.dsr_executions` 語意不變（＝整份請求執行完畢）。v0.1.11 之單次執行（無保留）即 `part: 1, complete: true`。
+
+#### 7.13.3 紀錄涉及他人權益：拒絕理由 `other_parties_interest`
+
+- 技術限制：每筆紀錄只有一把內容金鑰 `ck`，銷毀是刪掉整筆之包裝；無法只刪其中一人之資料，改寫內容則使指紋（`record_hash`）與收據不符。
+- 營運者對「紀錄同時涉及他人權益」（例：交易相對人之指示、第三人之資料）之請求，得以 **`other_parties_interest`** 拒絕（`…/refusal`），或以既有 `retention_necessary` 拒絕；拒絕後該筆不依本請求銷毀，照舊於保存期滿（§7.12.2）由排程銷毀（＝「延至保存期滿」）。
+- 限制同 `retention_necessary`：兩者皆以個資法第 11 條第 3 項但書（「因執行職務或業務所必須」）為依據，**只適用 `ground = article_11_3`**；依第 4 項（違反本法規定蒐集、處理或利用）提出之請求不得以此兩者拒絕（服務端 400；資料庫 `escrow.dsr_refusals` INSERT 觸發器再擋一次）。
+- 公開事件 `data_subject_erasure_refused` 只含 `reason_code`；理由全文只存營運者資料庫，租戶保管事件帶 `reason_sha256`（同 §7.12.3）。
+- 法律依據之最終措辭由營運者（法務）確認；程式只提供機制。
+
+#### 7.13.4 SDK 刪除本地原文前檢查爭議保全
+
+| 項目 | 規則 |
+|---|---|
+| 端點 | `GET /v1/dispute-holds?record_hashes=<h1>,<h2>…`（租戶 API token；1–50 筆）→ `{checked_at, items[{record_hash, held, notice_ids[]}]}`。**唯讀**：不寫任何資料或保管事件；只看本租戶之通知（他租戶之紀錄一律 `held: false`）；已過解除日（05-console §8）者視為未涵蓋。不論該筆有無託管皆可查 |
+| SDK | `destroyOriginals`／`destroy_originals` 在覆寫本地原文前先查（超過 50 筆分批）；任一筆被涵蓋 → `CustodyRequestError`（`error: "legal_hold"`，`details.held`），**整批不刪** |
+| ADR Ledger 不可用 | 預設 fail-closed：`CustodyRequestError`（`error: "hold_check_unavailable"`），不刪。可設定 `destroyOriginalsHoldCheck: 'fail_open'`／`destroy_originals_hold_check="fail_open"`：照刪並發事件 `hold_check_skipped`。其他值拒絕啟動 |
+| 跨語言 | TS／Python 行為、錯誤代碼與事件名稱相同 |
+
+#### 7.13.5 當事人與利害關係人之受理管道
+
+當事人刪除請求（§7.12.3）與無 ADR Ledger 帳號之利害關係人之爭議保全請求，一律以電子郵件寄營運者公告之隱私權聯絡信箱，由人工受理後在系統登記（程式不另設對外申請頁）。作業程序見營運手冊。公開事件不得含任何個資。
+
+#### 7.13.6 錯誤碼與事件（新增）
+
+| 錯誤碼 | HTTP | 何時 |
+|---|---|---|
+| `escrow_format_retired` | 410 | `POST /v1/escrow`、收件人金鑰登記（v0.1.12 起一律） |
+
+| 項目 | 變更 |
+|---|---|
+| `data_subject_erasure_executed`（公開釋出鏈） | 本文另帶 `retained_record_hashes`、`part`、`complete`（`record_hashes` 改為該部分已執行者） |
+| `escrow_wraps_destroyed`（租戶鏈，當事人請求執行時） | 另帶 `part`、`retained_record_hashes` |
+| 請求狀態 | 新增 `partially_executed`；拒絕理由新增 `other_parties_interest` |
+| SDK 事件 | 新增 `hold_check_skipped` |

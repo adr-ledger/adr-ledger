@@ -202,7 +202,9 @@ export interface LedgerEvent {
     // 平台模式：執行時平台回報之代理人版本與最近一次經 SDK 記錄之設定不同（可能在平台主控台手動修改）
     | 'platform_version_unrecorded'
     // destroyOriginals(): the local originals were overwritten (v0.1.11: local copy only; the escrowed copy is not affected)
-    | 'originals_destroyed';
+    | 'originals_destroyed'
+    // v0.1.12: destroyOriginals() could not ask ADR Ledger about dispute holds and deleted anyway (destroyOriginalsHoldCheck 'fail_open')
+    | 'hold_check_skipped';
   record_hash?: string;
   detail?: string;
   /** Set on events that need operator attention ('high' for escrow_conflict_mismatch). */
@@ -263,11 +265,18 @@ export interface LedgerClientOptions {
   includeRawPlatformPayload?: boolean;
   onEvent?: (e: LedgerEvent) => void;
   /**
-   * 原文加密託管 original escrow (optional). Each stored record (full record + its m) is sealed to the pinned
-   * recipient public key and uploaded to ADR Ledger and/or written as a file for direct delivery. Best effort:
-   * never blocks or fails record* calls; pending escrows are retried and listed by escrowPending().
+   * RETIRED in v0.1.12 (spec 06-escrow §7.13.1): 原文加密託管 original escrow (adr-escrow/1, /2 — background upload to a
+   * recipient key, or a file for direct delivery). Setting it refuses to start (RecordInputError). Kept in the type only
+   * so that old configurations fail loudly instead of being silently ignored.
+   * @deprecated retired; remove the option.
    */
   escrow?: EscrowOptions;
+  /**
+   * v0.1.12 (spec 06-escrow §7.13.4): destroyOriginals() first asks ADR Ledger whether a dispute preservation notice covers
+   * the records (GET /v1/dispute-holds) and refuses to delete held ones. When ADR Ledger cannot answer:
+   * 'fail_closed' (default) refuses to delete; 'fail_open' deletes anyway and emits a 'hold_check_skipped' event.
+   */
+  destroyOriginalsHoldCheck?: 'fail_closed' | 'fail_open';
   /** Injectable fetch (tests, proxies). */
   fetch?: typeof fetch;
   /** Injectable clock (tests). */

@@ -10,7 +10,7 @@ lede: Use the SDK whenever you can - intake requires canonicalization, salting, 
 
 ## Conventions {#conventions}
 
-- Base URL: the local development ledger runs at `http://127.0.0.1:8791` (see [Quickstart](quickstart.md)); the production URL will be published at launch.
+- Base URL: the local development ledger runs at `http://127.0.0.1:8791` (see [Quickstart](quickstart.md)); the production service is invitation-only and its URL is provided to pilot participants.
 - Auth: `Authorization: Bearer <token>`. Three kinds: the **tenant API token** agents use to submit, the **console credential** (`adrl_c_...`), and an **operator token** used to create tenants during the technical preview (development and demo only). Production adds mTLS.
 - Format: JSON (UTF-8) requests and responses. Times are `YYYY-MM-DDTHH:mm:ss.sssZ`; hashes are 64 lowercase hex characters.
 - Errors: `{"error": "<code>", "message": "...", "details": ...}` - see [Errors](errors.md).

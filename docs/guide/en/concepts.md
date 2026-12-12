@@ -44,7 +44,7 @@ Two supporting record types: **heartbeat** (`heartbeat`, every 60 seconds by def
 3. `record_hash = SHA-256(canonical bytes || salt)`. That is the "fingerprint".
 4. The master secret and the original record are written to the local **original store** in one SQLite transaction, and only then sent.
 
-The salt stops short contents (for example "I agree") from being guessed by trying every possibility. The price: **if m is lost, that record can no longer be verified.** Back up the original store like any other critical data, or turn on [encrypted escrow](escrow.md).
+The salt stops short contents (for example "I agree") from being guessed by trying every possibility. The price: **if m is lost, that record can no longer be verified.** Back up the original store like any other critical data (see the [FAQ](faq.md#backup)).
 
 ### Plaintext fields and hashed fields
 
@@ -64,19 +64,18 @@ The full field list is in `docs/spec/01-record.md`. The SDK puts each input on t
 | Layer 2: outside timestamp | A timestamp authority (RFC 3161) | Each batch's tree root is stamped by an independent timestamp authority | The time is vouched for by a third party with no stake in ADR Ledger |
 | Layer 3: public anchor | Bitcoin (OpenTimestamps) and public mirrors | The combined tree root is regularly written into a Bitcoin block and published to public mirrors | Still verifiable if ADR Ledger shuts down, loses a key, or the timestamp authority closes; not even ADR Ledger can rewrite it |
 
-In the technical preview and the local development ledger, layers 2 and 3 use a simulated local timestamp authority and a Bitcoin test network (regtest). The verifier labels them "not evidence".
+In the demo environment and the local development ledger, layers 2 and 3 use a simulated local timestamp authority and a Bitcoin test network (regtest). The verifier labels them "not evidence".
 
 ## Who holds what {#who-holds-what}
 
 | Data | The business | AI vendor (where the SDK runs) | ADR Ledger | Anyone |
 |---|---|---|---|---|
-| Original record and master secret m | Only with encrypted escrow, which it alone can open | Yes - local original store | No | No |
-| Encrypted escrow ciphertext | Yes - holds the decryption key | Encrypts with the business's public key and uploads | Stores ciphertext only, no key | No |
+| Original record and master secret m | No (Yes when the business runs the SDK itself) | Yes - local original store | No | No |
 | Fingerprints, plaintext fields, receipts | Can download with access rights | Yes - receipt copies in the original store | Yes | No |
 | Signed tree roots, timestamps, Bitcoin anchors | Yes | Yes | Yes | Yes - public |
 | Verifier | Yes | Yes | Yes | Yes - open source |
 
-ADR Ledger never gets: the original, the master secret m, the salt, or the escrow private key. The complete inventory is in [Data and privacy](data-privacy.md).
+ADR Ledger never gets: the original, the master secret m or the salt. The complete inventory is in [Data and privacy](data-privacy.md).
 
 ## How a check works {#verify}
 

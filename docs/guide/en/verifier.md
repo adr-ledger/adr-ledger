@@ -31,7 +31,7 @@ The log public key inside a proof bundle is only a snapshot and **does not prove
 - Not on the list: compare the fingerprint in the report with the one ADR Ledger publishes (the [published key fingerprints](https://adrledger.com/en/keys/) page, public mirrors, certificates), then pass it with `--trust-key <fingerprint>`. Without it the verdict is **cannot verify**.
 - The demo key (`adrl-tw-demo`, derived from a public string) is listed for recognition only and **never trusted automatically**. With `--trust-key` the report header and verdict say "demo key, not evidence".
 
-> [!warn] Pin a fingerprint handed to you by a forger and a forged bundle will also come out "consistent". Always take the fingerprint from ADR Ledger's own published channels. Production keys have not been issued yet; the list only contains the demo key. The keys in force, the list version and the rotation / revocation log are on [published key fingerprints](https://adrledger.com/en/keys/).
+> [!warn] Pin a fingerprint handed to you by a forger and a forged bundle will also come out "consistent". Always take the fingerprint from ADR Ledger's own published channels. Taiwan production keys are in force from 2026-12-10 (the list also keeps the demo key, labelled as such). The keys in force, the list version and the rotation / revocation log are on [published key fingerprints](https://adrledger.com/en/keys/).
 
 ## Common commands {#usage}
 

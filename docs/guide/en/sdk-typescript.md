@@ -48,7 +48,7 @@ const client = await LedgerClient.open({
 | `flushIntervalMs` | | `5000` | Background re-send interval while the queue is non-empty |
 | `includeRawResult` | | `true` | Also keep the raw result in a hashed field of the result record |
 | `breakerBaseMs` `breakerMaxMs` | | `2000` / `30000` | Circuit-breaker back-off; `0` disables |
-| `escrow` | | | Encrypted escrow, see [Encrypted escrow](escrow.md) |
+| `escrow` | | | Retired in v0.1.12: setting it throws `RecordInputError` and the client refuses to start. See [Encrypted escrow (retired)](escrow.md) |
 | `onEvent` | | | Event callback, see [Events](#events) |
 | `fetch` `now` | | globals | Injection for tests |
 
@@ -140,6 +140,7 @@ Input field names are always the spec field names (snake_case), identical in Typ
 | `approval` | hashed | `{approver_id, approval_method, approval_time, approval_token_hash, grant_ref, authz_server_id, grant_scope_hash}` |
 | `input_summary` or `input_summary_hash` | hashed | Given the text, the SDK stores only its hash in the record |
 | `trace_id` `session_id` `parent_action_seq` `pre_state_hash` | hashed | Use the model's tool call id as `trace_id` |
+| `provider_request_id` `provider_response_id` | hashed | Upstream request ids (v0.1.8), see [Upstream request ids](#provider-request-id) |
 | `fields` | hashed | Other hashed spec fields (e.g. `guardrail_verdicts`) |
 | `ext` | hashed | Anything of your own |
 
@@ -184,8 +185,6 @@ Passing both a raw value and its `_hash` throws `RecordInputError`.
 | `unavailable` | Service unreachable |
 | `recovered_receipt` | A re-send found the record had already been accepted; original receipt recovered |
 | `heartbeat_error` | Heartbeat failed |
-| `escrow_sealed` `escrow_uploaded` `escrow_written` `escrow_failed` | Escrow progress |
-| `escrow_conflict_mismatch` | High severity: the service already holds a different escrow ciphertext |
 
 ## Error classes {#errors}
 

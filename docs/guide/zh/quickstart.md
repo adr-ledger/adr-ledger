@@ -131,7 +131,6 @@ await client.close();
 - 接到你用的框架：[框架接入範例](examples.md)（OpenAI Agents SDK、Anthropic、LangGraph、MCP、純 HTTP、Python）
 - 了解每個選項：[TypeScript SDK](sdk-typescript.md)、[Python SDK](sdk-python.md)
 - 決定服務不可用時怎麼辦：[fail-closed 與 fail-open](failure-modes.md)
-- 讓企業不必依賴 AI 廠商交原文：[加密託管](escrow.md)
 
 ## 用打包好的套件安裝（選用） {#packages}
 

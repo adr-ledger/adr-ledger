@@ -1,13 +1,13 @@
 ---
 title: 開發者文件
 nav: 總覽
-description: ADR Ledger 開發者文件：快速上手、概念、TypeScript／Python SDK、MCP 攔截器、加密託管、驗證器、REST API、錯誤碼與資料清單。
+description: ADR Ledger 開發者文件：快速上手、概念、TypeScript／Python SDK、MCP 攔截器、驗證器、REST API、錯誤碼與資料清單。
 group: start
 order: 10
 lede: 在 AI 代理人執行每個動作的前後各記一筆，只把指紋交給 ADR Ledger，換回一張簽章收據；出事時任何人都能用開源驗證器離線比對。本區給要接入的工程師。
 ---
 
-> [!warn] **技術預覽。**服務尚未正式提供，套件尚未發布到 npm／PyPI。本區所有指令都在你自己的電腦上執行：本機開發用 ledger 使用公開的示範金鑰與本機模擬時戳，產生的紀錄**不具證據力**。
+> [!warn] **邀請制試辦中。**正式服務採邀請制，套件尚未發布到 npm／PyPI。本區所有指令都在你自己的電腦上執行：本機開發用 ledger 使用公開的示範金鑰與本機模擬時戳，產生的紀錄**不具證據力**。
 
 ## 從哪裡開始
 
@@ -57,5 +57,5 @@ ADR Ledger 收到的只有指紋與幾個列舉值（例如「這是付款類」
 ## 這份文件不做的事
 
 - 不教你判斷責任：ADR Ledger 確保紀錄事後改不了，不判斷誰對誰錯，也不保證任何訴訟結果。
-- 不處理 AI 本身的品質：它記錄 AI 做了什麼，不阻止 AI 做錯（付款類在服務不可用時預設擋下是唯一例外，見 [fail-closed 與 fail-open](failure-modes.md)）。
+- 不處理 AI 本身的品質：它記錄 AI 做了什麼，不阻止 AI 做錯（付款、刪除類在服務不可用時預設擋下是唯一例外，見 [fail-closed 與 fail-open](failure-modes.md)）。
 - 不談價格細節：方案見[官網方案](https://adrledger.com/#pricing)；現階段為早期合作，非正式報價。

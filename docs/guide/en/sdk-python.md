@@ -1,7 +1,7 @@
 ---
 title: Python SDK reference
 nav: Python SDK
-description: "adr-ledger-sdk (Python) reference: LedgerClient parameters, record_* methods, recorded_action, error classes and the escrow CLI. Same interface as the TypeScript SDK."
+description: "adr-ledger-sdk (Python) reference: LedgerClient parameters, record_* methods, recorded_action, error classes and the CLI for opening legacy escrow ciphertext. Same interface as the TypeScript SDK."
 group: integrate
 order: 50
 lede: "The Python SDK mirrors the TypeScript SDK: methods are snake_case (record_intent) and input field names are identical. Stores written by either language can be read by the other, and the same inputs produce byte-identical records and fingerprints."
@@ -35,7 +35,7 @@ with LedgerClient(
     ...
 ```
 
-Other optional parameters match TypeScript (in seconds): `vendor_id`, `deployer_id`, `fail_policy`, `ledger_keys`, `timeout=5.0`, `sync_retries=1`, `heartbeat_interval=60.0`, `flush_interval=5.0`, `include_raw_result=True`, `breaker_base=2.0`, `breaker_max=30.0`, `on_event`, `escrow`. See [TypeScript SDK](sdk-typescript.md#open) for what each does.
+Other optional parameters match TypeScript (in seconds): `vendor_id`, `deployer_id`, `fail_policy`, `ledger_keys`, `timeout=5.0`, `sync_retries=1`, `heartbeat_interval=60.0`, `flush_interval=5.0`, `include_raw_result=True`, `breaker_base=2.0`, `breaker_max=30.0`, `on_event`. See [TypeScript SDK](sdk-typescript.md#open) for what each does.
 
 ## Record an action {#record}
 
@@ -112,7 +112,7 @@ Same rules as TypeScript (see [requireConfirmation](sdk-typescript.md#confirmati
 | `export_original(hash)`, `export_evidence(hash)`, `export_all(dir)` | `exportOriginal`, `exportEvidence`, `exportAll` |
 | `fetch_proof_bundle(hash)` | `fetchProofBundle` |
 | `close()` (or `with`) | `close` |
-| `escrow_pending()`, `flush_escrow()`, `export_escrow(h)`, `escrow_recipient_key_id` | same names in camelCase |
+| `escrow_pending()`, `flush_escrow()`, `export_escrow(h)`, `escrow_recipient_key_id` | same names in camelCase; retired in v0.1.12, see [Encrypted escrow (retired)](escrow.md) |
 
 `RecordHandle` and `FlushReport` are dataclasses with the same fields as in TypeScript. Error classes: `FailClosedError`, `LedgerRejectedError`, `StoreWriteError`, `RecordInputError`, `ReceiptInvalidError`, `ActionNotConfirmedError` (v0.1.8) - see [Errors](errors.md#sdk).
 
@@ -120,7 +120,7 @@ Other exports: `content_hash`, `coerce_numbers`, `es_number_str`, `canonicalize`
 
 ## Threads {#threads}
 
-Heartbeats and re-sends run on daemon threads; all `record_*` calls are serialized by one lock, so you can call them from several threads. Escrow sealing and upload use their own thread and SQLite connection and never block the main flow.
+Heartbeats and re-sends run on daemon threads; all `record_*` calls are serialized by one lock, so you can call them from several threads.
 
 ## Numbers and cross-language consistency {#numbers}
 
@@ -132,9 +132,10 @@ The spec's canonical form only accepts safe integers. Before hashing, the SDK tu
 
 ## Escrow CLI {#escrow-cli}
 
+The legacy encrypted escrow was retired in v0.1.12; this CLI is only for opening escrow ciphertext stored before, with the recipient's private key:
+
 ```bash
-python -m adr_ledger.escrow keygen key.json            # X25519 key pair (secret file mode 0600)
 python -m adr_ledger.escrow open key.json envelope.json original.json
 ```
 
-See [Encrypted escrow](escrow.md).
+See [Encrypted escrow (retired)](escrow.md).

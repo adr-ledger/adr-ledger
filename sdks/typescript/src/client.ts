@@ -37,6 +37,7 @@ import {
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  CustodyRequestError,
   FailClosedError,
   LedgerRejectedError,
   ReceiptInvalidError,
@@ -49,7 +50,6 @@ import { assembleFullRecord, buildSubmission } from './record.js';
 import { verifyReceiptAgainst, type Variant } from './receipt.js';
 import { ChainMovedError, OriginalStore, type StoredRecord } from './store.js';
 import { Transport } from './transport.js';
-import { EscrowWorker } from './escrow.js';
 import type {
   ActionClass,
   ConfigInput,
@@ -128,6 +128,11 @@ type SendResult =
   | { kind: 'rejected'; detail: string };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** v0.1.12 (spec 06-escrow §7.13.1). */
+const ESCROW_RETIRED =
+  'the escrow option (adr-escrow/1, /2: background escrow to a recipient key) was retired in v0.1.12; remove it. Originals are escrowed only together with the record (custody option).';
+/** Hashes per GET /v1/dispute-holds request (server limit). */
+const HOLD_QUERY_MAX = 50;
 
 export class LedgerClient {
   private readonly store: OriginalStore;
@@ -144,7 +149,6 @@ export class LedgerClient {
   private breakerOpenUntil = 0;
   private breakerFailures = 0;
   private closed = false;
-  private readonly escrow: EscrowWorker | null = null;
   /** v0.1.9 (E1): adr-escrow/3 wrap keys (null = custody off). */
   private readonly custodyKeys: EscrowCustodyKeys | null = null;
 
@@ -169,13 +173,15 @@ export class LedgerClient {
         throw e;
       }
     }
-    if (opts.escrow) {
-      try {
-        this.escrow = new EscrowWorker(opts.escrow, this.store, this.transport, { tenantId: opts.tenantId, agentId: opts.agentId }, (e) => this.emit(e), this.now);
-      } catch (e) {
-        this.store.close();
-        throw e;
-      }
+    // v0.1.12 (spec 06-escrow §7.13.1): adr-escrow/1, /2 (原文加密託管 background escrow to a recipient key) are retired — refuse to
+    // start rather than silently not escrowing. Originals are escrowed only with the record (`custody`, adr-escrow/3).
+    if (opts.escrow !== undefined) {
+      this.store.close();
+      throw new RecordInputError(ESCROW_RETIRED);
+    }
+    if (opts.destroyOriginalsHoldCheck !== undefined && opts.destroyOriginalsHoldCheck !== 'fail_closed' && opts.destroyOriginalsHoldCheck !== 'fail_open') {
+      this.store.close();
+      throw new RecordInputError("destroyOriginalsHoldCheck must be 'fail_closed' or 'fail_open'");
     }
   }
 
@@ -426,10 +432,36 @@ export class LedgerClient {
         if (!row) throw new RecordInputError(`${h} is not in the local store`);
         if (!row.receipt) throw new RecordInputError(`${h} has not been accepted by ADR Ledger yet (no receipt); its original cannot be destroyed before delivery`);
       }
+      await this.checkDisputeHolds([...new Set(recordHashes)]);
       this.store.purgeOriginals(recordHashes, this.now().toISOString());
       this.emit({ type: 'originals_destroyed', detail: recordHashes.join(',') });
       return { destroyed: [...recordHashes], scope: 'local' as const, adr_escrow: 'kept' as const };
     });
+  }
+
+  /**
+   * v0.1.12 (spec 06-escrow §7.13.4): a dispute preservation notice obliges the parties to keep the evidence — refuse to
+   * delete local originals it covers (CustodyRequestError 'legal_hold', nothing deleted). ADR Ledger unreachable or not
+   * answering → CustodyRequestError 'hold_check_unavailable' (fail_closed, default) or delete anyway with a
+   * 'hold_check_skipped' event (fail_open).
+   */
+  private async checkDisputeHolds(hashes: string[]): Promise<void> {
+    const held: Array<{ record_hash: string; notice_ids: string[] }> = [];
+    for (let i = 0; i < hashes.length; i += HOLD_QUERY_MAX) {
+      const chunk = hashes.slice(i, i + HOLD_QUERY_MAX);
+      const out = await this.transport.get(`/v1/dispute-holds?record_hashes=${chunk.join(',')}`);
+      const items = out.kind === 'ok' && Array.isArray(out.body?.items) ? (out.body.items as Array<{ record_hash: string; held: boolean; notice_ids: string[] }>) : null;
+      if (!items || chunk.some((h) => !items.some((x) => x.record_hash === h && typeof x.held === 'boolean'))) {
+        const why = out.kind === 'ok' ? 'unexpected answer' : out.kind === 'unavailable' ? out.detail : out.kind === 'rejected' ? `${out.status} ${out.error}` : out.kind;
+        if ((this.opts.destroyOriginalsHoldCheck ?? 'fail_closed') === 'fail_open') {
+          this.emit({ type: 'hold_check_skipped', detail: `${why}; deleted without checking dispute holds: ${chunk.join(',')}` });
+          continue;
+        }
+        throw new CustodyRequestError(`cannot check dispute holds with ADR Ledger (${why}); nothing was deleted (destroyOriginalsHoldCheck 'fail_closed')`, 'hold_check_unavailable', { detail: why });
+      }
+      for (const x of items) if (x.held) held.push({ record_hash: x.record_hash, notice_ids: x.notice_ids });
+    }
+    if (held.length) throw new CustodyRequestError('a dispute preservation notice covers these records; their local originals must be kept (nothing was deleted)', 'legal_hold', { held });
   }
 
   /** Original package (spec 04 §1): full record + salt (= deriveSalt(m)); m is never exported. */
@@ -508,26 +540,25 @@ export class LedgerClient {
 
   // ------------------------------------------------------------------ 原文加密託管 escrow (added)
 
-  /** Pinned escrow recipient key id (null when escrow is not configured). */
+  /** RETIRED (v0.1.12): always null. */
   get escrowRecipientKeyId(): string | null {
-    return this.escrow?.recipientKeyId ?? null;
+    return null; // v0.1.12: adr-escrow/1, /2 retired (an `escrow` option refuses to start)
   }
 
-  /** Records whose escrow is not yet sealed / delivered (empty when escrow is not configured). */
+  /** RETIRED (v0.1.12): always empty. */
   escrowPending(): EscrowPendingItem[] {
-    return this.escrow?.pending() ?? [];
+    return [];
   }
 
-  /** Runs one escrow pass now (seal + deliver). Never affects records; ADR Ledger unavailability → stopped_reason. */
+  /** RETIRED (v0.1.12): throws RecordInputError. */
   async flushEscrow(): Promise<EscrowFlushReport> {
-    if (!this.escrow) throw new RecordInputError('escrow is not configured');
-    return this.escrow.flush();
+    throw new RecordInputError(ESCROW_RETIRED);
   }
 
-  /** Sealed escrow envelope of a record (seals it now if needed) — for direct hand-over to the deployer. */
+  /** RETIRED (v0.1.12): throws RecordInputError (the deployer copy was removed in v0.1.11). */
   async exportEscrow(recordHash: string): Promise<Record<string, unknown>> {
-    if (!this.escrow) throw new RecordInputError('escrow is not configured');
-    return (await this.escrow.envelopeFor(recordHash)) as unknown as Record<string, unknown>;
+    void recordHash;
+    throw new RecordInputError(ESCROW_RETIRED);
   }
 
   async close(): Promise<void> {
@@ -535,7 +566,6 @@ export class LedgerClient {
     this.closed = true;
     for (const t of this.timers) clearInterval(t);
     await this.lock.catch(() => undefined);
-    await this.escrow?.stop();
     this.store.close();
   }
 
@@ -554,10 +584,7 @@ export class LedgerClient {
     } catch {
       /* listener errors never break recording */
     }
-    // 原文加密託管 hook point (sdks/README.md §4): escrow is kicked on 'stored' (seal) and when the hash lands at ADR Ledger (upload).
-    if (this.escrow && (e.type === 'stored' || e.type === 'submitted' || e.type === 'late_submitted' || e.type === 'recovered_receipt')) {
-      this.escrow.kick();
-    }
+
   }
 
   private commonPlain(phase: Phase): Record<string, unknown> {

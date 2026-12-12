@@ -61,6 +61,11 @@ ACTION_CLASSES = (
 DEFAULT_FAIL_POLICY: Mapping[str, str] = {c: ("closed" if c in ("payment", "delete") else "open") for c in ACTION_CLASSES}
 
 _MISSING: Any = object()
+# v0.1.12 (spec 06-escrow §7.13.1)
+_ESCROW_RETIRED = ("the escrow option (adr-escrow/1, /2: background escrow to a recipient key) was retired in v0.1.12; remove it. "
+                   "Originals are escrowed only together with the record (custody option).")
+# hashes per GET /v1/dispute-holds request (server limit)
+_HOLD_QUERY_MAX = 50
 
 
 def effective_fail_policy(override: Optional[Mapping[str, str]] = None) -> Dict[str, str]:
@@ -140,9 +145,16 @@ class LedgerClient:
         breaker_max: float = 30.0,
         on_event: Optional[Callable[[dict], None]] = None,
         escrow: Optional[Mapping[str, Any]] = None,
+        destroy_originals_hold_check: str = "fail_closed",
         now: Optional[Callable[[], datetime]] = None,
         _test_hooks: Optional[Dict[str, Callable]] = None,
     ):
+        # v0.1.12: adr-escrow/1, /2 retired — refuse to start rather than silently not escrowing (TS SDK: same rule).
+        if escrow is not None:
+            raise RecordInputError(_ESCROW_RETIRED)
+        if destroy_originals_hold_check not in ("fail_closed", "fail_open"):
+            raise RecordInputError("destroy_originals_hold_check must be 'fail_closed' or 'fail_open'")
+        self._hold_check = destroy_originals_hold_check
         self.tenant_id, self.agent_id, self.home_region = tenant_id, agent_id, home_region
         self.vendor_id, self.deployer_id = vendor_id, deployer_id
         self.fail_policy = effective_fail_policy(fail_policy)
@@ -167,15 +179,6 @@ class LedgerClient:
         self.store = OriginalStore(store_path)
         pins = list(ledger_keys or []) or json.loads(self.store.get_meta("ledger_keys") or "[]")
         self._ledger_keys: Dict[str, bytes] = {k["key_id"]: from_b64url(k["public_key"]) for k in pins}
-        # 原文加密託管 escrow (optional, best effort; own SQLite connection + thread)
-        self._escrow = None
-        if escrow:
-            from .escrow import EscrowWorker
-            try:
-                self._escrow = EscrowWorker(dict(escrow), store_path, self._transport, tenant_id, agent_id, self._emit)
-            except ValueError as e:
-                self.store.close()
-                raise RecordInputError(str(e)) from e
         self._maybe_reissue_config_for_policy()
         self._stop = threading.Event()
         self._threads: List[threading.Thread] = []
@@ -199,8 +202,6 @@ class LedgerClient:
         self._stop.set()
         for t in self._threads:
             t.join(timeout=10)
-        if self._escrow is not None:
-            self._escrow.close()
         with self._lock:
             self.store.close()
 
@@ -535,9 +536,32 @@ class LedgerClient:
                     raise RecordInputError(f"{h} is not in the local store")
                 if row.receipt is None:
                     raise RecordInputError(f"{h} has not been accepted by ADR Ledger yet (no receipt); its original cannot be destroyed before delivery")
+            self._check_dispute_holds(sorted(set(record_hashes)))
             self.store.purge_originals(list(record_hashes), _iso(self._now()))
             self._emit({"type": "originals_destroyed", "detail": ",".join(record_hashes)})
             return {"destroyed": list(record_hashes), "scope": "local", "adr_escrow": "kept"}
+
+    def _check_dispute_holds(self, hashes: List[str]) -> None:
+        """v0.1.12 (spec 06-escrow §7.13.4): refuse to delete local originals a dispute preservation notice covers
+        (CustodyRequestError 'legal_hold'); ADR Ledger not answering → CustodyRequestError 'hold_check_unavailable'
+        (fail_closed, default) or delete anyway with a 'hold_check_skipped' event (fail_open)."""
+        held: List[dict] = []
+        for i in range(0, len(hashes), _HOLD_QUERY_MAX):
+            chunk = hashes[i:i + _HOLD_QUERY_MAX]
+            out = self._transport.get("/v1/dispute-holds?record_hashes=" + ",".join(chunk))
+            items = out.body.get("items") if out.kind == "ok" and isinstance(out.body, dict) and isinstance(out.body.get("items"), list) else None
+            if items is None or any(not any(isinstance(x, dict) and x.get("record_hash") == h and isinstance(x.get("held"), bool) for x in items) for h in chunk):
+                why = ("unexpected answer" if out.kind == "ok" else out.detail if out.kind == "unavailable"
+                       else f"{out.status} {out.error}" if out.kind == "rejected" else out.kind)
+                if self._hold_check == "fail_open":
+                    self._emit({"type": "hold_check_skipped", "detail": f"{why}; deleted without checking dispute holds: {','.join(chunk)}"})
+                    continue
+                raise CustodyRequestError(f"cannot check dispute holds with ADR Ledger ({why}); nothing was deleted (destroy_originals_hold_check 'fail_closed')",
+                                          "hold_check_unavailable", {"detail": why})
+            held.extend({"record_hash": x["record_hash"], "notice_ids": x.get("notice_ids", [])} for x in items if x.get("held") is True)
+        if held:
+            raise CustodyRequestError("a dispute preservation notice covers these records; their local originals must be kept (nothing was deleted)",
+                                      "legal_hold", {"held": held})
 
     def export_original(self, record_hash: str) -> dict:
         with self._lock:
@@ -632,32 +656,24 @@ class LedgerClient:
                 self._on_event(e)
             except Exception:  # noqa: BLE001
                 pass
-        # 原文加密託管 hook point: seal on 'stored', upload once the hash is at ADR Ledger.
-        esc = getattr(self, "_escrow", None)
-        if esc is not None and e.get("type") in ("stored", "submitted", "late_submitted", "recovered_receipt"):
-            esc.kick()
 
     # ------------------------------------------------------------------ 原文加密託管 escrow (added)
 
     @property
     def escrow_recipient_key_id(self) -> Optional[str]:
-        return self._escrow.recipient_key_id if self._escrow is not None else None
+        return None  # v0.1.12: adr-escrow/1, /2 retired
 
     def escrow_pending(self) -> List[dict]:
-        """Records whose escrow is not yet sealed / delivered (waiting_for: seal | record_submission | upload | file).
-        Each item carries "anomaly": None, or the persisted escrow_conflict_mismatch  that stops its upload."""
-        return self._escrow.pending() if self._escrow is not None else []
+        """RETIRED (v0.1.12): always empty."""
+        return []
 
     def flush_escrow(self) -> dict:
-        if self._escrow is None:
-            raise RecordInputError("escrow is not configured")
-        return self._escrow.flush()
+        raise RecordInputError(_ESCROW_RETIRED)
 
     def export_escrow(self, record_hash: str) -> dict:
-        """Sealed envelope for direct hand-over to the deployer (seals now if needed)."""
-        if self._escrow is None:
-            raise RecordInputError("escrow is not configured")
-        return self._escrow.envelope_for(record_hash)
+        """RETIRED (v0.1.12): the deployer copy was removed in v0.1.11."""
+        del record_hash
+        raise RecordInputError(_ESCROW_RETIRED)
 
     def _common_plain(self, phase: str) -> dict:
         return {

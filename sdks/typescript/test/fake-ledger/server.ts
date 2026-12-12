@@ -90,6 +90,8 @@ export class FakeLedger {
   private postCount = 0;
   /** v0.1.9 (E1): when true, a submission without the escrow pair → 422 escrow_required (control: POST /escrow-required). */
   escrowRequired = false;
+  /** v0.1.12: record hashes a dispute preservation notice covers (control: POST /holds {record_hashes}); GET /v1/dispute-holds. */
+  heldHashes = new Set<string>();
   private api: Server;
   private control: Server;
   private sockets = new Set<Socket>();
@@ -216,8 +218,13 @@ export class FakeLedger {
         this.escrowRequired = !!json.on;
         return send(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && url.pathname === '/holds') {
+        this.heldHashes = new Set(json.record_hashes ?? []);
+        return send(res, 200, { ok: true });
+      }
       if (req.method === 'POST' && url.pathname === '/clear') {
         this.escrowRequired = false;
+        this.heldHashes.clear();
         this.clearFaults();
         return send(res, 200, { ok: true });
       }
@@ -280,6 +287,14 @@ export class FakeLedger {
       if (req.method === 'GET' && p === '/v1/tenant') return send(res, 200, { ...tenant });
       if (req.method === 'POST' && p === '/v1/records') return this.handlePost(req, res, tenant, body);
       if (req.method === 'GET' && p === '/v1/reconcile/report') return send(res, 200, this.reconcileReport(tenant, Number(url.searchParams.get('settle_seconds') ?? 30)));
+      if (req.method === 'GET' && p === '/v1/dispute-holds') {
+        const hashes = (url.searchParams.get('record_hashes') ?? '').split(',').filter(Boolean);
+        if (!hashes.length || hashes.length > 50 || hashes.some((h) => !/^[0-9a-f]{64}$/.test(h))) return send(res, 400, { error: 'bad_request' });
+        return send(res, 200, {
+          checked_at: new Date().toISOString(),
+          items: hashes.map((h) => ({ record_hash: h, held: this.heldHashes.has(h), notice_ids: this.heldHashes.has(h) ? ['dn_fakefakefakefake'] : [] })),
+        });
+      }
       let m: RegExpExecArray | null;
       if (req.method === 'GET' && (m = /^\/v1\/records\/([0-9a-f]{64})$/.exec(p))) {
         const log = this.logs.get(tenant.log_id)!;

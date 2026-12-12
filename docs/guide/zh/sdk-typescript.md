@@ -48,7 +48,7 @@ const client = await LedgerClient.open({
 | `flushIntervalMs` | | `5000` | 佇列非空時的背景補送間隔 |
 | `includeRawResult` | | `true` | 動作後紀錄是否在雜湊欄位另存原始結果 |
 | `breakerBaseMs` `breakerMaxMs` | | `2000`／`30000` | 斷路器退避；`0` 關閉 |
-| `escrow` | | | 啟用加密託管，見[加密託管](escrow.md) |
+| `escrow` | | | v0.1.12 起停用：設定即拋 `RecordInputError`、拒絕啟動，見[加密託管（已停用）](escrow.md) |
 | `onEvent` | | | 事件回呼，見[事件](#events) |
 | `fetch` `now` | | 全域 | 測試用注入 |
 
@@ -185,8 +185,6 @@ try {
 | `unavailable` | 服務不可用 |
 | `recovered_receipt` | 補送時發現先前其實已收件，取回原收據 |
 | `heartbeat_error` | 心跳失敗 |
-| `escrow_sealed` `escrow_uploaded` `escrow_written` `escrow_failed` | 加密託管進度 |
-| `escrow_conflict_mismatch` | 高嚴重度：服務端已有另一份不同的託管密文 |
 
 ## 錯誤類別 {#errors}
 

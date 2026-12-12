@@ -4,7 +4,7 @@
 // byte; a receipt that does not commit to the escrow → receipt_invalid; pinned key-id mismatch → refuse to start.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { escrowSha256, fromB64url, generateEscrowKeyPair, openEscrowCustodyWithKey } from '@adr-ledger/core';
-import { FailClosedError, LedgerRejectedError, RecordInputError } from '../src/index.js';
+import { CustodyRequestError, FailClosedError, LedgerRejectedError, RecordInputError } from '../src/index.js';
 import { configured, mailIntent, payIntent, setup, type Env } from './helpers.js';
 
 let env: Env;
@@ -89,11 +89,13 @@ describe('custody (adr-escrow/3 with the record)', () => {
     await expect(env.open({ storePath: env.storePath + '.3', custody: { ...custody, deployerPublicKey: d.public_key } })).rejects.toThrow(/not supported since v0\.1\.11/);
   });
 
-  it('v0.1.11: destroyOriginals deletes the local copy only — no request to ADR Ledger; queued records are refused', async () => {
+  it('v0.1.11: destroyOriginals deletes the local copy only — only a read-only hold check reaches ADR Ledger; queued records are refused', async () => {
     const c = await configured(env, { custody });
     const h = await c.recordIntent(mailIntent);
+    const postsBefore = env.ledger.state().post_count;
     const out = await c.destroyOriginals([h.record_hash], 'data_subject_request');
     expect(out).toEqual({ destroyed: [h.record_hash], scope: 'local', adr_escrow: 'kept' });
+    expect(env.ledger.state().post_count).toBe(postsBefore);
     expect(() => c.exportOriginal(h.record_hash)).toThrow(/destroyed/);
     expect(c.custodyEnvelope(h.record_hash)).toBeNull();
     expect(c.getRecord(h.record_hash)!.receipt).not.toBeNull();
@@ -102,5 +104,52 @@ describe('custody (adr-escrow/3 with the record)', () => {
     expect(q.status).toBe('queued');
     await expect(c.destroyOriginals([q.record_hash])).rejects.toThrow(/no receipt/);
     expect(c.exportOriginal(q.record_hash).record).toBeTruthy();
+  });
+
+  it('v0.1.12 fault: a record under a dispute preservation notice → legal_hold, nothing deleted (not even the unheld ones)', async () => {
+    const c = await configured(env, { custody });
+    const a = await c.recordIntent(mailIntent);
+    const b = await c.recordIntent(mailIntent);
+    env.ledger.heldHashes = new Set([b.record_hash]);
+    const err = await c.destroyOriginals([a.record_hash, b.record_hash]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CustodyRequestError);
+    expect((err as CustodyRequestError).error).toBe('legal_hold');
+    expect(JSON.stringify((err as CustodyRequestError).details)).toContain(b.record_hash);
+    expect(c.exportOriginal(a.record_hash).record).toBeTruthy();
+    expect(c.exportOriginal(b.record_hash).record).toBeTruthy();
+    expect(c.custodyEnvelope(b.record_hash)).not.toBeNull();
+    // the hold lapses → deletion goes through
+    env.ledger.heldHashes.clear();
+    expect((await c.destroyOriginals([a.record_hash, b.record_hash])).destroyed).toHaveLength(2);
+  });
+
+  it('v0.1.12 fault: ADR Ledger unavailable → refuses to delete by default (fail_closed); fail_open deletes and emits hold_check_skipped', async () => {
+    const c = await configured(env, { custody, timeoutMs: 500 });
+    const h = await c.recordIntent(mailIntent);
+    await env.ledger.down();
+    const err = await c.destroyOriginals([h.record_hash]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CustodyRequestError);
+    expect((err as CustodyRequestError).error).toBe('hold_check_unavailable');
+    expect(c.exportOriginal(h.record_hash).record).toBeTruthy();
+    await c.close();
+    await env.ledger.up();
+    const o = await env.open({ custody, destroyOriginalsHoldCheck: 'fail_open', timeoutMs: 500 });
+    await env.ledger.down();
+    expect((await o.destroyOriginals([h.record_hash])).destroyed).toEqual([h.record_hash]);
+    expect(env.events.some((e) => e.type === 'hold_check_skipped')).toBe(true);
+    expect(() => o.exportOriginal(h.record_hash)).toThrow(/destroyed/);
+    await env.ledger.up();
+    await expect(env.open({ storePath: env.storePath + '.hc', destroyOriginalsHoldCheck: 'maybe' as never })).rejects.toBeInstanceOf(RecordInputError);
+  });
+
+  it('v0.1.12 fault: the retired escrow option (adr-escrow/1, /2) refuses to start; flushEscrow / exportEscrow are retired', async () => {
+    const k = generateEscrowKeyPair();
+    await expect(env.open({ storePath: env.storePath + '.esc', escrow: { recipientPublicKey: k.public_key } })).rejects.toThrow(/retired in v0\.1\.12/);
+    await expect(env.open({ storePath: env.storePath + '.esc2', escrow: { recipientPublicKey: k.public_key, mode: 'file', outDir: '/tmp' } })).rejects.toBeInstanceOf(RecordInputError);
+    const c = await configured(env, { custody });
+    expect(c.escrowPending()).toEqual([]);
+    expect(c.escrowRecipientKeyId).toBeNull();
+    await expect(c.flushEscrow()).rejects.toThrow(/retired/);
+    await expect(c.exportEscrow('ab'.repeat(32))).rejects.toThrow(/retired/);
   });
 });

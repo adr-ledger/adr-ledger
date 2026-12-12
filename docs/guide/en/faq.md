@@ -17,7 +17,7 @@ Record every **action with outside effect**: payments, orders, emails, deletions
 
 ## How do I back up the original store? {#backup}
 
-The store is one SQLite file (plus `-wal` and `-shm`). Use SQLite's online backup, or copy the three files while the process is stopped, keeping mode 0600. Records whose master secret m is lost cannot be verified; if you would rather not manage this, turn on [encrypted escrow](escrow.md).
+The store is one SQLite file (plus `-wal` and `-shm`). Use SQLite's online backup, or copy the three files while the process is stopped, keeping mode 0600. Records whose master secret m is lost cannot be verified, so back it up regularly and keep a copy off-site, like any other critical data.
 
 ## Several agents on one machine? {#multi-agent}
 
@@ -45,7 +45,7 @@ No. ADR Ledger proves a record existed by a certain time and has not changed sin
 
 ## Can I use records signed with the demo key? {#demo-key}
 
-No. The technical preview and the local development ledger use a public demo key (derived from a public string, so anyone can sign with it), a simulated timestamp authority and a Bitcoin test network. The verifier labels them "demo key, not evidence".
+No. The demo environment and the local development ledger use a public demo key (derived from a public string, so anyone can sign with it), a simulated timestamp authority and a Bitcoin test network. The verifier labels them "demo key, not evidence".
 
 ## How is it priced? {#pricing}
 
@@ -53,4 +53,4 @@ The free plan covers up to 100,000 records a month and up to 5 AI agents; finger
 
 ## When will it be generally available? {#ga}
 
-The service is not yet available. To join an early partnership or pilot, write to hello@adrledger.com.
+The production service went live on December 10, 2026 and is available by invitation for now; public sign-up opens once lawyers have reviewed the terms and other legal agreements. Production signing key fingerprints are on the [key fingerprints](https://adrledger.com/en/keys/) page. To join the pilot, write to hello@adrledger.com.

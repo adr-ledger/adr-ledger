@@ -13,7 +13,7 @@ lede: ADR Ledger receives or keeps only the data listed below; anything else is 
 
 1. **Record originals**: conversations, arguments, amounts, counterparties, system prompts. They stay in your local original store.
 2. **Each record's master secret m and salt**: the submission format has no such fields, and any key containing `salt` or `secret` in a submission is rejected.
-3. **Escrow private keys**: the SDK encrypts on your side; the private key stays with the business.
+3. **Legacy escrow private keys** (retired in v0.1.12): the SDK encrypted on your side, and the private key stays with the business.
 
 ## Record store: kept with each record {#records}
 
@@ -43,7 +43,9 @@ Fingerprints are kept **permanently**, including on the free plan; plans limit m
 
 None of these contain any original content or personal data.
 
-## Escrow store (optional) {#escrow}
+## Escrow store (legacy, retired in v0.1.12) {#escrow}
+
+The legacy encrypted escrow no longer accepts new ciphertext as of spec v0.1.12 (see [Encrypted escrow (retired)](escrow.md)); the table below applies only to ciphertext stored before.
 
 | Data | Content | Retention | Plaintext? |
 |---|---|---|---|
@@ -66,13 +68,13 @@ What ADR Ledger collects for its own operations - and the part that really conta
 ## What a breach of the platform would expose {#breach}
 
 - **Record store**: salted fingerprints, enumerations and codes. Without salts the originals cannot be worked out (each salt is at least 128 bits and must be attacked record by record). At most an attacker learns each coded tenant's action volume, type mix and timing; tenants that enabled optional fields also expose data categories and recipient domains.
-- **Escrow store**: ciphertext only; the private keys are with the businesses.
+- **Escrow store**: only ciphertext stored before the retirement; the private keys are with the businesses.
 - **Account store as well**: codes could be linked to named companies, attributing the information above to specific customers - which is why the account and record stores are separated. The actual personal data at risk is in accounts, billing, access logs and access requests; breach notification follows Taiwan's Personal Data Protection Act and the GDPR.
 - **Never exposed under any scenario**: record originals, master secrets and salts, system prompts, arguments, counterparties and amounts.
 
 ## Deletion requests {#deletion}
 
-ADR Ledger's log is append-only and fingerprints are never deleted. To make a record impossible to link to its original, whoever holds the original deletes it together with its m (so the salt can no longer be recomputed); with escrow, the business also deletes its private key.
+ADR Ledger's log is append-only and fingerprints are never deleted. To make a record impossible to link to its original, whoever holds the original deletes it together with its m (so the salt can no longer be recomputed); where escrow ciphertext was stored before, the business also deletes its private key.
 
 ## How you can send less {#minimize}
 

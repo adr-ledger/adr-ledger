@@ -202,6 +202,8 @@ cd sdks/python && python scripts/gen_spec_fields.py         # 規格 schemas 變
 
 ## 10. 原文加密託管（2026-12-08 新增；只新增，不改上列凍結介面）
 
+> **v0.1.12 起停用**（規格 06-escrow §7.13.1）：`escrow` 選項（TS）／`escrow=`（Python）設定即拒絕啟動（`RecordInputError`）；`flushEscrow`／`flush_escrow`、`exportEscrow`／`export_escrow` 拋 `RecordInputError`，`escrowPending()` 回空、`escrowRecipientKeyId` 回 null；背景上傳工作已移除，ADR Ledger 端 `POST /v1/escrow` 一律 410 `escrow_format_retired`。以 v0.1.12 以前版本存入之信封照舊可用 core `openEscrow`／Python `open_escrow`／驗證器解開。原文託管請用 §12 `custody`。以下為停用前之說明，保留供查。
+
 規格：`docs/spec/06-escrow.md`（HPKE RFC 9180 base，X25519／HKDF-SHA256／AES-128-GCM；AAD 綁 tenant／agent／record_hash／收件人金鑰）。
 
 ```ts
@@ -308,14 +310,15 @@ IntentInput／ResultInput 新增雜湊欄位 `provider_request_id`、`provider_r
 
 > **狀態：尚未在 ADR Ledger 正式服務啟用（服務端預設關閉）。** 本節公開供檢視；正式啟用時另行公告。
 
-規格：`docs/spec/06-escrow.md` §7。與 §10（原文加密託管背景上傳 `/1`、`/2`）並存、互不影響。
+規格：`docs/spec/06-escrow.md` §7。§10（原文加密託管背景上傳 `/1`、`/2`）已於 v0.1.12 停用。
 
 | TS | Python | 說明 |
 |---|---|---|
 | `custody: { ownerPublicKey, operatorPublicKey, custodianPublicKey, custodianBackupPublicKey?, operatorKeyId?, custodianKeyId? }` | `custody={"owner_public_key", "operator_public_key", "custodian_public_key", …}` | 皆為 base64url X25519 公鑰，在本地釘選（不向 ADR Ledger 取）；`operatorKeyId`／`custodianKeyId` 與公鑰不符、金鑰格式錯誤 → `open()` 拒絕啟動（`RecordInputError`）。v0.1.11 起不支援部署者包裝：設定 `deployerPublicKey`／`deployer_public_key` → `open()` 拒絕啟動（原文統一由第三方保管）。ADR Ledger 層（operator）與保管方層公鑰可與 `GET /v1/public/escrow-layer-keys` 比對 |
 | `includeRawInput?`（預設 **true**） | `include_raw_input=True` | intent 之 `input_summary` 原文另存於完整紀錄 `ext.input_summary`（雜湊欄位；隨原文託管；ADR Ledger 收不到明文）。false＝只留 `input_summary_hash` |
 | `custodyEnvelope(recordHash)` | `custody_envelope(record_hash)` | 該筆送出之 `/3` 信封 |
-| `destroyOriginals(hashes)` | `destroy_originals(hashes)` | v0.1.11 起**只刪本地那份**：覆寫本地原文與 m、移除本地託管信封，`exportOriginal` 之後拋出「已銷毀」，指紋與收據保留；**不**向 ADR Ledger 請求、ADR Ledger 端之託管副本不受影響（代理商不得自行銷毀，見規格 06-escrow §7.12）。尚無收據（未送達）之紀錄拒絕。第二參數 `basis` 為相容保留、不再使用。回傳 `{destroyed, scope: "local", adr_escrow: "kept"}` |
+| `destroyOriginals(hashes)` | `destroy_originals(hashes)` | v0.1.11 起**只刪本地那份**：覆寫本地原文與 m、移除本地託管信封，`exportOriginal` 之後拋出「已銷毀」，指紋與收據保留；**不**向 ADR Ledger 請求、ADR Ledger 端之託管副本不受影響（代理商不得自行銷毀，見規格 06-escrow §7.12）。尚無收據（未送達）之紀錄拒絕。第二參數 `basis` 為相容保留、不再使用。回傳 `{destroyed, scope: "local", adr_escrow: "kept"}`。**v0.1.12 起**刪除前先以 `GET /v1/dispute-holds` 向 ADR Ledger 查詢爭議保全（唯讀）：任一筆被涵蓋 → `CustodyRequestError`（`error: "legal_hold"`），整批不刪；ADR Ledger 無法回答 → 預設 `CustodyRequestError`（`error: "hold_check_unavailable"`）不刪 |
+| `destroyOriginalsHoldCheck?: 'fail_closed' \| 'fail_open'`（v0.1.12，預設 `fail_closed`） | `destroy_originals_hold_check="fail_closed"` | ADR Ledger 無法回答保全查詢時：`fail_closed` 拒絕刪除；`fail_open` 照刪並發事件 `hold_check_skipped`。其他值 → `open()` 拒絕啟動 |
 
 行為：每筆紀錄在寫入本地原文庫的**同一 SQLite 交易**內封裝 `/3`（新增表 `custody_envelopes`，兩語言同格式；原文庫格式字串不變），隨送件**同一請求**送出（`escrow`＋`escrow_sha256`），重試永遠送同一份位元組。收據必須含相同 `escrow_sha256`，且葉雜湊以含此欄之日誌項目重算，否則 `receipt_invalid`（`escrow_not_committed`）。ADR Ledger 要求託管而本端未設 `custody` → 422 `escrow_required`（付款等 fail-closed 動作 `LedgerRejectedError`、不執行）。ADR Ledger 不可用時 fail-closed／fail-open 規則不變；佇列中紀錄連同密文稍後補送。
 
