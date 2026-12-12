@@ -1,7 +1,7 @@
 ---
 title: REST API 參考
 nav: REST API
-description: ADR Ledger REST API 參考，由 docs/spec/openapi.yaml 產生：送件與收據、日誌與證明、兩路對帳、加密託管、客戶後台與營運管理端點。
+description: ADR Ledger REST API 參考，由 docs/spec/openapi.yaml 產生：送件與收據、日誌與證明、兩路對帳、原文託管、客戶後台與營運管理端點。
 group: reference
 order: 100
 generate: openapi

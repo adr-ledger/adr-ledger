@@ -22,6 +22,7 @@ lede: 送件 API 依固定順序檢查，第一個失敗就回應、不寫入任
 | 7 | 簽章金鑰屬該代理人且有效 | 403 | `unknown_key`／`key_revoked` | 換成有效金鑰；被撤銷的金鑰不能再送 |
 | 8 | Ed25519 簽章正確 | 422 | `bad_signature` | 金鑰與 key_id 不配對，或送件被改過 |
 | 8a | `vendor_id`／`deployer_id` 與登記相符；代理人登記有服務對象時，帶了就必須是那個代碼（缺漏照收，回應標 `party_inferred: "agent_registration"`，即依代理人登記推定） | 422 | `party_tag_mismatch` | 看 `details.problems[]`；不能把紀錄標成未登記的對象 |
+| 8b | 服務要求原文託管時，同一請求必須附上加密原文，且與這筆紀錄相符、封給現行的兩層金鑰（企業書面約定只存指紋者免附） | 422 | `escrow_required`／`escrow_hash_mismatch`／`escrow_mismatch`／`escrow_layer_key_unknown`／`escrow_wrap_unsupported` | 在 SDK 設定 `custody`（見[原文託管](escrow.md#sdk)）；`escrow_layer_key_unknown` 表示釘選的公鑰已退役，請和金鑰指紋公布頁重新比對 |
 | 9 | 已有相同 `record_hash`：內容與簽章逐位元相同 → 200 回原收據；不同 → | 409 | `record_hash_conflict` | 同一指紋送了不同內容；SDK 會改以 GET 取回原收據比對 |
 | 10 | 寫入失敗、資料庫不可用 | 503 | `unavailable`（附 `Retry-After`） | 用**同一份**送件重試，不要重新產生 |
 
@@ -35,7 +36,8 @@ lede: 送件 API 依固定順序檢查，第一個失敗就回應、不寫入任
 |---|---|---|---|
 | `not_found` | 404 | 查詢類 | 找不到；後台 API 在沒有權限時也一律回 404，不揭露紀錄是否存在 |
 | `bad_request` | 400 | 查詢參數 | 參數格式錯 |
-| `escrow_format_retired` | 410 | `POST /v1/escrow`、收件人公鑰登記 | 舊版加密託管已於 v0.1.12 停用，不寫入任何資料；見[加密託管（已停用）](escrow.md) |
+| `escrow_format_retired` | 410 | `POST /v1/escrow`、收件人公鑰登記 | 舊版加密託管已於 v0.1.12 停用，不寫入任何資料；見[舊版加密託管（已停用）](escrow.md#legacy) |
+| `deletion_not_permitted` | 403 | `POST /v1/escrow/sealed/deletions` | 租戶不能銷毀 ADR Ledger 保管的加密原文；保存期滿由 ADR Ledger 銷毀鑰匙，見[保存期間](escrow.md#retention) |
 | `forbidden` | 403 | 後台 | 共同客戶（唯讀）呼叫了只有締約方能做的操作 |
 | `conflict`／`idempotency_conflict` | 409 | 後台 | 狀態衝突；同一個 `Idempotency-Key` 送了不同內容 |
 | `unavailable` | 503 | 全部 | 稍後重試 |

@@ -46,7 +46,9 @@ const client = await LedgerClient.open({
 | `flushIntervalMs` | | `5000` | 佇列非空時的背景補送間隔 |
 | `includeRawResult` | | `true` | 動作後紀錄是否在雜湊欄位另存原始結果 |
 | `breakerBaseMs` `breakerMaxMs` | | `2000`／`30000` | 斷路器退避；`0` 關閉 |
-| `escrow` | | | v0.1.12 起停用：設定即拋 `RecordInputError`、拒絕啟動，見[加密託管（已停用）](escrow.md) |
+| `custody` | 服務要求託管時 | | 原文託管：`{ ownerPublicKey, operatorPublicKey, custodianPublicKey, operatorKeyId, custodianKeyId }`；公鑰寫死在設定，與[金鑰指紋公布](https://adrledger.com/keys/)比對，對不上拒絕啟動。見[原文託管](escrow.md#sdk) |
+| `includeRawInput` | | `true` | 使用者輸入的原話是否寫進完整紀錄（因此一併加密託管）；`false` 時本地與託管都沒有 |
+| `escrow` | | | v0.1.12 起停用：設定即拋 `RecordInputError`、拒絕啟動，見[舊版加密託管（已停用）](escrow.md#legacy) |
 | `onEvent` | | | 事件回呼，見[事件](#events) |
 | `fetch` `now` | | 全域 | 測試用注入 |
 
@@ -67,6 +69,8 @@ const client = await LedgerClient.open({
 | `exportEvidence(record_hash)` | `EvidencePackage` | 原文包＋ADR Ledger 持有的那一版送件＋收據＋代理人公鑰 |
 | `exportAll(dir)` | `number` | 每筆寫出 `<record_hash>.original.json` 與 `.evidence.json`（權限 0600） |
 | `fetchProofBundle(record_hash)` | `Promise<object>` | 向服務取包含證明與樹根，**先在本機驗過**再回傳證明包 |
+| `custodyEnvelope(record_hash)` | `object \| null` | 這筆送出時附的加密原文信封（未託管或本地已刪時為 `null`） |
+| `destroyOriginals(record_hashes)` | `Promise<{destroyed, scope:'local', adr_escrow:'kept'}>` | 只刪本地的原文與 m；指紋、收據保留，ADR Ledger 保管的加密原文不受影響。見[保存期間](escrow.md#retention) |
 | `close()` | `Promise<void>` | 停計時器、等進行中的呼叫、關原文庫 |
 
 ### recordedAction：一次包好動作前後 {#recorded-action}

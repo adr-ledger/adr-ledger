@@ -17,7 +17,7 @@ Record every **action with outside effect**: payments, orders, emails, deletions
 
 ## How do I back up the original store? {#backup}
 
-The store is one SQLite file (plus `-wal` and `-shm`). Use SQLite's online backup, or copy the three files while the process is stopped, keeping mode 0600. Records whose master secret m is lost cannot be verified, so back it up regularly and keep a copy off-site, like any other critical data.
+The store is one SQLite file (plus `-wal` and `-shm`). Use SQLite's online backup, or copy the three files while the process is stopped, keeping mode 0600. Records whose master secret m is lost cannot be verified, so back it up regularly and keep a copy off-site, like any other critical data. With escrow you can also retrieve the encrypted original (including m) from ADR Ledger with your own key (see [Retrieving your own copy](escrow.md#owner)), but that doesn't replace your own backups.
 
 ## Several agents on one machine? {#multi-agent}
 
@@ -49,7 +49,7 @@ No. The demo environment and the local development ledger use a public demo key 
 
 ## How is it priced? {#pricing}
 
-The free plan covers up to 100,000 records a month and up to 5 AI agents; fingerprints are kept permanently, proof bundles can be downloaded at any time, and the verifier is always free. Volume beyond that is billed separately by arrangement. Enterprise plans (a written three-party agreement with service levels, single sign-on, higher limits) are by arrangement, and evidence certificates are priced per request - see [Pricing](https://adrledger.com/en/#pricing). "Three-party mode" means the AI vendor and the business using the AI both connect and get equal access to the same records: inviting the other side from the console works on any plan, while the written three-party agreement is part of the Enterprise plan. We are in an invitation-only pilot and nothing is charged during the pilot; nothing here is a formal quote.
+The free plan covers up to 100,000 records a month and up to 5 AI agents; fingerprints are kept permanently, the encrypted originals for at least five years under your agreement, proof bundles can be downloaded at any time, and the verifier is always free. Volume beyond that is billed separately by arrangement. Enterprise plans (a written three-party agreement with service levels, single sign-on, higher limits) are by arrangement, and evidence certificates are priced per request; opening the encrypted copy ADR Ledger keeps is quoted per case, the same as a certificate - see [Pricing](https://adrledger.com/en/#pricing). "Three-party mode" means the AI vendor and the business using the AI both connect and get equal access to the same records: inviting the other side from the console works on any plan, while the written three-party agreement is part of the Enterprise plan. We are in an invitation-only pilot and nothing is charged during the pilot; nothing here is a formal quote.
 
 ## When will it be generally available? {#ga}
 

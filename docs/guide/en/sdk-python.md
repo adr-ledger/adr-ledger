@@ -33,7 +33,7 @@ with LedgerClient(
     ...
 ```
 
-Other optional parameters match TypeScript (in seconds): `vendor_id`, `deployer_id`, `fail_policy`, `ledger_keys`, `timeout=5.0`, `sync_retries=1`, `heartbeat_interval=60.0`, `flush_interval=5.0`, `include_raw_result=True`, `breaker_base=2.0`, `breaker_max=30.0`, `on_event`. See [TypeScript SDK](sdk-typescript.md#open) for what each does.
+Other optional parameters match TypeScript (in seconds): `vendor_id`, `deployer_id`, `fail_policy`, `ledger_keys`, `timeout=5.0`, `sync_retries=1`, `heartbeat_interval=60.0`, `flush_interval=5.0`, `include_raw_result=True`, `include_raw_input=True`, `custody=` (escrow of originals, see [Escrow of originals](escrow.md#sdk)), `breaker_base=2.0`, `breaker_max=30.0`, `on_event`. See [TypeScript SDK](sdk-typescript.md#open) for what each does.
 
 ## Record an action {#record}
 
@@ -109,8 +109,9 @@ Same rules as TypeScript (see [requireConfirmation](sdk-typescript.md#confirmati
 | `get_record(hash)`, `queue_depth()` | `getRecord`, `queueDepth` |
 | `export_original(hash)`, `export_evidence(hash)`, `export_all(dir)` | `exportOriginal`, `exportEvidence`, `exportAll` |
 | `fetch_proof_bundle(hash)` | `fetchProofBundle` |
+| `custody_envelope(hash)`, `destroy_originals(hashes)` | `custodyEnvelope`, `destroyOriginals`; the latter deletes only the local copy, see [Retention](escrow.md#retention) |
 | `close()` (or `with`) | `close` |
-| `escrow_pending()`, `flush_escrow()`, `export_escrow(h)`, `escrow_recipient_key_id` | same names in camelCase; retired in v0.1.12, see [Encrypted escrow (retired)](escrow.md) |
+| `escrow_pending()`, `flush_escrow()`, `export_escrow(h)`, `escrow_recipient_key_id` | same names in camelCase; retired in v0.1.12, see [Legacy encrypted escrow (retired)](escrow.md#legacy) |
 
 `RecordHandle` and `FlushReport` are dataclasses with the same fields as in TypeScript. Error classes: `FailClosedError`, `LedgerRejectedError`, `StoreWriteError`, `RecordInputError`, `ReceiptInvalidError`, `ActionNotConfirmedError` (v0.1.8) - see [Errors](errors.md#sdk).
 
@@ -136,4 +137,4 @@ The legacy encrypted escrow was retired in v0.1.12; this CLI is only for opening
 python -m adr_ledger.escrow open key.json envelope.json original.json
 ```
 
-See [Encrypted escrow (retired)](escrow.md).
+See [Legacy encrypted escrow (retired)](escrow.md#legacy).

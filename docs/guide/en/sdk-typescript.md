@@ -46,7 +46,9 @@ const client = await LedgerClient.open({
 | `flushIntervalMs` | | `5000` | Background re-send interval while the queue is non-empty |
 | `includeRawResult` | | `true` | Also keep the raw result in a hashed field of the result record |
 | `breakerBaseMs` `breakerMaxMs` | | `2000` / `30000` | Circuit-breaker back-off; `0` disables |
-| `escrow` | | | Retired in v0.1.12: setting it throws `RecordInputError` and the client refuses to start. See [Encrypted escrow (retired)](escrow.md) |
+| `custody` | when the service requires escrow | | Escrow of originals: `{ ownerPublicKey, operatorPublicKey, custodianPublicKey, operatorKeyId, custodianKeyId }`; pin the keys in your configuration and check them against the [key fingerprints page](https://adrledger.com/en/keys/) — a mismatch refuses to start. See [Escrow of originals](escrow.md#sdk) |
+| `includeRawInput` | | `true` | Whether the user's own words are kept in the full record (and so escrowed too); with `false` they are kept neither locally nor in escrow |
+| `escrow` | | | Retired in v0.1.12: setting it throws `RecordInputError` and the client refuses to start. See [Legacy encrypted escrow (retired)](escrow.md#legacy) |
 | `onEvent` | | | Event callback, see [Events](#events) |
 | `fetch` `now` | | globals | Injection for tests |
 
@@ -67,6 +69,8 @@ const client = await LedgerClient.open({
 | `exportEvidence(record_hash)` | `EvidencePackage` | Original bundle plus the submission version ADR Ledger holds, the receipt and the agent public key |
 | `exportAll(dir)` | `number` | Writes `<record_hash>.original.json` and `.evidence.json` for every record (mode 0600) |
 | `fetchProofBundle(record_hash)` | `Promise<object>` | Fetches the inclusion proof and tree head, **verifies them locally first**, returns the proof bundle |
+| `custodyEnvelope(record_hash)` | `object \| null` | The encrypted-original envelope sent with this record (`null` if it wasn't escrowed or was deleted locally) |
+| `destroyOriginals(record_hashes)` | `Promise<{destroyed, scope:'local', adr_escrow:'kept'}>` | Deletes the local original and m only; the fingerprint and receipt stay, and the encrypted original ADR Ledger keeps is not affected. See [Retention](escrow.md#retention) |
 | `close()` | `Promise<void>` | Stops timers, waits for in-flight calls, closes the store |
 
 ### recordedAction: before and after in one call {#recorded-action}

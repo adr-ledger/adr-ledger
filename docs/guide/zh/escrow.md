@@ -1,15 +1,93 @@
 ---
-title: 原文加密託管（已停用）
-nav: 加密託管（已停用）
-description: 舊版原文加密託管（adr-escrow/1、/2）自規格 v0.1.12（2026-12-12）起停用：不再收新的託管密文，SDK 的 escrow 選項拒絕啟動；先前存入的密文照舊可查詢、下載與解密。
+title: 原文託管
+nav: 原文託管
+description: 每筆紀錄的原文在你的系統裡先加密，連同指紋一起交 ADR Ledger 保管；只在法院命令、仲裁判斷或雙方同意時開啟，開啟前先公開記錄。說明 SDK 的 custody 設定、怎麼取回自己那份、開啟程序、過渡期與保存期間。
 group: integrate
 order: 80
-lede: 舊版原文加密託管（格式 adr-escrow/1、/2）自規格 v0.1.12（2026-12-12）起停用，不再收新的託管密文。本頁說明停用後各介面的行為、先前存入的密文怎麼取回解密，以及升級 SDK 時要改什麼。
+lede: 每筆紀錄送出時，SDK 會把原文加密成一包密文，和指紋放在同一個請求送出。ADR Ledger 存下密文，平常打不開也不開。本頁說明怎麼設定、怎麼取回自己那份，以及什麼情況下會被開啟。
 ---
+
+> [!note] **過渡期說明（2026 年 12 月 13 日公告）。**目前「保管方」（持有內層鑰匙的一方）由 ADR Ledger 自己擔任，一人核准即可開啟，所以技術上 ADR Ledger 開得起來。每次開啟前都必須先寫入公開開啟紀錄，沒有這筆紀錄就無法解開。接下來改為兩人核准，再交由外部保管機構持有內層鑰匙；每次換手都先公告，已送出的密文不必重送。
+
+## 為什麼要託管原文 {#why}
+
+出事時，原文通常由裝 SDK 的一方（例如 AI 廠商）依雙方契約交付，交付期限寫在契約裡（三方契約為十四日）。託管的那份是備用：裝 SDK 的一方交不出來、或雙方對交出來的原文有爭執時，可以憑法院命令、仲裁判斷或雙方同意，請 ADR Ledger 開啟它保管的那份。
+
+所有方案都要交加密原文，免費方案也一樣；只有企業方案可以書面約定只存指紋（見[只存指紋](#hash-only)）。
+
+## 怎麼運作 {#how}
+
+- 每筆原文（完整紀錄與該筆主秘密 m）用一把隨機產生的內容鑰匙加密（AES-256-GCM），長度補齊到 4096 位元組的倍數，從大小也看不出內容長短。
+- 這把內容鑰匙再分別上鎖兩份：一份給你自己（用你的公鑰，你隨時能取回打開）；一份上兩道鎖給「開啟用」：外層是 ADR Ledger 營運方的鑰匙，內層是保管方的鑰匙，兩把都要才打得開。
+- 密文和指紋在同一個請求、同一筆資料庫交易寫入，少一樣就拒收。收據裡帶有密文的雜湊值（`escrow_sha256`），日後任何人都能核對 ADR Ledger 保管的就是當時收到的那份。
+- 兩把開啟用的私鑰都只以雲端金鑰管理服務（KMS）的金鑰加密後保存；處理網站與 API 的主機沒有解密權限，每次使用都留雲端稽核紀錄。
+
+## SDK 設定 {#sdk}
+
+TypeScript：
+
+```ts
+const client = new LedgerClient({
+  // …原有設定…
+  custody: {
+    ownerPublicKey,      // 你自己的公鑰；私鑰只在你手上
+    operatorPublicKey,   // 外層（ADR Ledger 營運方）公鑰
+    custodianPublicKey,  // 內層（保管方）公鑰
+    operatorKeyId,       // 外層公鑰的指紋，和金鑰指紋公布頁比對
+    custodianKeyId,      // 內層公鑰的指紋
+  },
+});
+```
+
+Python 同名 snake_case：`custody={"owner_public_key": …, "operator_public_key": …, "custodian_public_key": …, "operator_key_id": …, "custodian_key_id": …}`。
+
+- 你自己的金鑰對用 `python -m adr_ledger.escrow keygen owner-key.json` 產生（或 repo 內 `npx tsx tools/escrow/cli.mts keygen owner-key.json`）：私鑰檔留在你手上，螢幕印出的 `public_key` 填進 `ownerPublicKey`。
+- 外層、內層公鑰請和[金鑰指紋公布](https://adrledger.com/keys/)頁（金鑰儀式完成後列出）及 `GET /v1/public/escrow-layer-keys` 比對後**寫死在設定裡**；`operatorKeyId`／`custodianKeyId` 填指紋，和公鑰對不上時 SDK 拒絕啟動。
+- `includeRawInput`／`include_raw_input`（預設 `true`）：使用者輸入的原話（`input_summary`）也寫進完整紀錄，所以一併加密託管。設 `false` 時這段原話不寫入紀錄，本地與託管都沒有。
+- 服務要求託管而你沒設 `custody` 時，送件會被拒（422 `escrow_required`）；付款、刪除這類預設先擋下的動作不會執行。
+- MCP 攔截器（第二條記錄管道）用同樣的 `custody` 欄位，見 [MCP 攔截器](mcp.md)。
+
+## 取回自己那份 {#owner}
+
+`GET /v1/escrow/sealed/{record_hash}`（租戶 API token）取回信封，用你自己的私鑰在本機解開：
+
+```bash
+adr-verify bundle.json --escrow envelope.json --escrow-key owner-key.json
+```
+
+驗證器解開後會重算指紋，和收據、證明包比對。每次取回都會記入你的調閱紀錄。
+
+## 什麼情況會被開啟 {#release}
+
+只有三種：**法院命令、仲裁判斷、雙方同意**。法院與仲裁文件須經公證人認證；雙方同意須雙方各以許可憑證機構簽發的電子憑證簽署，或經公證人認證。程序：
+
+1. ADR Ledger 驗證授權文件，確認每一筆都有託管、鑰匙未銷毀；
+2. 核准人核准（過渡期一人；之後兩人）；
+3. **先**寫入[公開開啟紀錄](#log)；
+4. 外層、內層各自確認這筆紀錄存在才解；內容立刻再加密給申請人提供的一次性公鑰，ADR Ledger 不留打開後的內容；
+5. 你們的調閱紀錄記下開啟時間；之後出的證明書標示「原文已依授權釋出」與核准人數。
+
+申請人拿到的釋出包，用自己的一次性私鑰在驗證器裡解開，並重算指紋比對。開啟費用依案件報價，與存證證明書相同（NT$ 15,000–30,000），由申請的一方支付。
+
+## 公開開啟紀錄 {#log}
+
+`GET /v1/public/escrow-releases`（不需登入）與公開鏡像 `regions/<地區>/escrow-releases.json`。每筆只有：紀錄指紋、授權文件的雜湊值、依據類型（法院、仲裁、雙方同意）、核准人代碼與人數、時間；沒有內容、客戶代碼或案號。單人核准期間寫入的紀錄帶 `approvals_required: 1` 與揭露日期 `single_approver_disclosed: "2026-12-13"`。兩層金鑰的指紋、保護它們的 KMS 金鑰名稱與目前的開啟規則見 `GET /v1/public/escrow-layer-keys`（`policy`）與[金鑰指紋公布](https://adrledger.com/keys/)。
+
+## 保存期間 {#retention}
+
+依契約，最短五年，自收件日起算。期滿後銷毀開啟用的鑰匙，密文從此無法開啟。你在自己這邊刪除原文（`destroyOriginals`／`destroy_originals`）只刪本地那份，不影響 ADR Ledger 保管的那份；租戶也不能要求 ADR Ledger 提前銷毀（`POST /v1/escrow/sealed/deletions` 一律回 403 `deletion_not_permitted`）。
+
+## 只存指紋 {#hash-only}
+
+企業方案可書面約定只存指紋、不交原文；由 ADR Ledger 營運端依契約設定，`GET /v1/escrow/sealed-mode` 可查目前模式（`required` 或 `hash_only`）。只存指紋的紀錄，證明書逐筆標示「原文未託管」，出事時只能由裝 SDK 的一方交付原文。
+
+## 舊版加密託管（已停用） {#legacy}
+
+以下是 v0.1.12 以前另一套加密託管（格式 adr-escrow/1、/2，由企業自己的收件人公鑰加密）的說明。它和本頁上方的原文託管是兩回事，已於規格 v0.1.12（2026-12-12）停用。
 
 > [!warn] **已停用，請勿再設定。**SDK 設定了 `escrow` 選項（TypeScript）或 `escrow=`（Python）時，`LedgerClient` 會直接拋 `RecordInputError`、拒絕啟動。
 
-## 停用了什麼 {#retired}
+### 停用了什麼 {#retired}
 
 | 介面 | v0.1.12 起 |
 |---|---|
@@ -22,7 +100,7 @@ lede: 舊版原文加密託管（格式 adr-escrow/1、/2）自規格 v0.1.12（
 
 指紋存證不受影響：`record*` 的送件、收據、證明包與驗證都和停用前相同。
 
-## 先前存入的密文 {#existing}
+### 先前存入的密文 {#existing}
 
 v0.1.12 以前存入 ADR Ledger 的託管密文照舊保存，可以：
 
@@ -42,7 +120,7 @@ npx tsx tools/escrow/cli.mts open key.json envelope.json original.json
 
 > [!warn] **私鑰遺失＝託管密文永遠打不開。**ADR Ledger 沒有任何金鑰材料，無法幫你復原。
 
-## 升級 SDK 時要改什麼 {#migrate}
+### 升級 SDK 時要改什麼 {#migrate}
 
 1. 從 `LedgerClient` 設定拿掉 `escrow` 選項，否則無法啟動。
 2. 程式裡若呼叫 `flushEscrow`／`exportEscrow`（或 Python 同名方法），一併移除。

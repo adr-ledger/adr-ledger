@@ -1,7 +1,7 @@
 ---
 title: REST API reference
 nav: REST API
-description: "ADR Ledger REST API reference generated from docs/spec/openapi.yaml: intake and receipts, logs and proofs, two-path reconciliation, encrypted escrow, customer console and operator endpoints."
+description: "ADR Ledger REST API reference generated from docs/spec/openapi.yaml: intake and receipts, logs and proofs, two-path reconciliation, escrow of originals, customer console and operator endpoints."
 group: reference
 order: 100
 generate: openapi

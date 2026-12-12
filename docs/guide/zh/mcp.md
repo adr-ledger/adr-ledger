@@ -60,6 +60,8 @@ interceptServer(mcpServer, ic);                   // 或 interceptClient(client,
   "unclassifiedPolicy": "closed" }
 ```
 
+服務要求原文託管時，在 `ledger` 加上 `custody`（欄位與 SDK 相同，見[原文託管](escrow.md#sdk)）；沒設會被拒收。
+
 金鑰檔內容為 base64url，權限必須是 0600，否則拒絕啟動。
 
 ## 工具怎麼分類 {#classify}
@@ -93,7 +95,7 @@ trace 的決定順序：明示 → `_meta["dev.adr-ledger/trace_id"]` → `mcp:<
 | 在哪裡 | 怎麼做 | 看得到 |
 |---|---|---|
 | 你這邊（持有雙方原文庫者） | `reconcileStores({ sdkStores, interceptorStores, reconcileKey? })` | 真實 trace、實際內容；哪一筆還在佇列 |
-| ADR Ledger 端（租戶開啟對帳標記時） | `GET /v1/reconcile/report` | `paired`、`content_mismatch`、`sdk_only`、`interceptor_only`、`pending`；ADR Ledger 看不到 trace、工具名與參數 |
+| ADR Ledger 端（租戶開啟對帳標記時） | `GET /v1/reconcile/report` | `paired`、`content_mismatch`、`sdk_only`、`interceptor_only`、`pending`；ADR Ledger 不以明文取得 trace、工具名與參數 |
 
 對帳標記 `reconcile_tag` 是以租戶對帳金鑰算出的 HMAC，前半用來配對、後半用來比對內容。這個明文欄位預設關閉，要由租戶在後台「選用欄位」開啟；未開啟時帶標記的紀錄會被拒收（422 `optional_field_disabled`），付款類因此被擋，請先開再送。
 

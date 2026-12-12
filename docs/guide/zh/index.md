@@ -42,7 +42,7 @@ const { value } = await recordedAction(ledger,
   (_handle, attestHeaders) => issueCredit({ order: 'A-1024', amount: 500 }, attestHeaders));
 ```
 
-ADR Ledger 收到的只有指紋與幾個列舉值（例如「這是付款類」「風險等級 2」）。指示原文、金額、訂單編號留在你的本機原文庫。
+ADR Ledger 收到的明文只有指紋與幾個列舉值（例如「這是付款類」「風險等級 2」）。指示原文、金額、訂單編號留在你的本機原文庫；另有一份在你這邊加密後交 ADR Ledger 保管，平常打不開也不開（見[原文託管](escrow.md)）。
 
 ## 有哪些元件
 

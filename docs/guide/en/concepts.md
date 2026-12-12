@@ -51,7 +51,7 @@ The salt stops short contents (for example "I agree") from being guessed by tryi
 Record fields come in two kinds:
 
 - **Plaintext fields** are sent to ADR Ledger and it can read them. Only enumerated values, identifiers, hashes, integers and booleans are allowed - **never free text**. For example `action_class: "payment"`, `risk_tier: 2`, `human_in_loop: "none"`.
-- **Hashed fields** stay in your original store; ADR Ledger only gets the fingerprint of the whole record. For example the tool name, arguments, amount, counterparty, a summary of the user's message.
+- **Hashed fields** stay in plain form only in your original store; ADR Ledger gets the fingerprint of the whole record and a copy of the whole record encrypted on your side (see [Escrow of originals](escrow.md)). For example the tool name, arguments, amount, counterparty, a summary of the user's message.
 
 The full field list is in `docs/spec/01-record.md`. The SDK puts each input on the right side automatically - see [TypeScript SDK](sdk-typescript.md#inputs).
 
@@ -59,7 +59,7 @@ The full field list is in `docs/spec/01-record.md`. The SDK puts each input on t
 
 | Layer | Where | What happens | What it solves |
 |---|---|---|---|
-| Layer 0: client-side fingerprint | Your code (the SDK) | The fingerprint is computed before the action; the original and m stay local | ADR Ledger never touches content; personal data and trade secrets stay home |
+| Layer 0: client-side fingerprint | Your code (the SDK) | The fingerprint is computed before the action; the original and m stay local | The original is encrypted locally before it is sent and ADR Ledger keeps it closed; personal data and trade secrets never leave in plain form |
 | Layer 1: instant receipt | ADR Ledger | The fingerprint goes into an append-only Merkle log and a receipt with sequence number and signature comes straight back | Proof the record was written before the action; sequence numbers make gaps visible |
 | Layer 2: outside timestamp | A timestamp authority (RFC 3161) | Each batch's tree root is stamped by an independent timestamp authority | The time is vouched for by a third party with no stake in ADR Ledger |
 | Layer 3: public anchor | Bitcoin (OpenTimestamps) and public mirrors | The combined tree root is regularly written into a Bitcoin block and published to public mirrors | Still verifiable if ADR Ledger shuts down, loses a key, or the timestamp authority closes; not even ADR Ledger can rewrite it |
@@ -70,12 +70,12 @@ In the demo environment and the local development ledger, layers 2 and 3 use a s
 
 | Data | The business | AI vendor (where the SDK runs) | ADR Ledger | Anyone |
 |---|---|---|---|---|
-| Original record and master secret m | No (Yes when the business runs the SDK itself) | Yes - local original store | No | No |
+| Original record and master secret m | No (Yes when the business runs the SDK itself) | Yes - local original store | Encrypted copy (closed in the normal course; opened on a court order, an arbitration award or both sides' consent, publicly logged first) | No |
 | Fingerprints, plaintext fields, receipts | Can download with access rights | Yes - receipt copies in the original store | Yes | No |
 | Signed tree roots, timestamps, Bitcoin anchors | Yes | Yes | Yes | Yes - public |
 | Verifier | Yes | Yes | Yes | Yes - open source |
 
-ADR Ledger never gets: the original, the master secret m or the salt. The complete inventory is in [Data and privacy](data-privacy.md).
+ADR Ledger never gets the original, the master secret m or the salt in plain form; it keeps an encrypted copy of the original. The complete inventory is in [Data and privacy](data-privacy.md).
 
 ## How a check works {#verify}
 

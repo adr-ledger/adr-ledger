@@ -42,7 +42,7 @@ const { value } = await recordedAction(ledger,
   (_handle, attestHeaders) => issueCredit({ order: 'A-1024', amount: 500 }, attestHeaders));
 ```
 
-ADR Ledger only receives the fingerprint and a few enumerated values (for example "this is a payment" and "risk tier 2"). The instructions, the amount and the order number stay in your local original store.
+The only plaintext ADR Ledger receives is the fingerprint and a few enumerated values (for example "this is a payment" and "risk tier 2"). The instructions, the amount and the order number stay in your local original store, and a copy encrypted on your side is kept by ADR Ledger, closed in the normal course (see [Escrow of originals](escrow.md)).
 
 ## Components
 

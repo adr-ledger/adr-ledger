@@ -57,8 +57,8 @@ To pair interceptor and SDK records, put the same trace id (e.g. the model's `to
 - **Escrow (background upload, `adr-escrow/2`).** Escrow is configured on the `LedgerClient` you pass in. Envelopes
   are sealed as `adr-escrow/2` (length-padded to 4096-byte blocks). If the recipient key is revoked, uploads are
   refused with `422 escrow_key_revoked`; the client pauses escrow and re-seals once a new recipient key is pinned.
-- **Encrypted original sent with each record (`adr-escrow/3`).** *Not yet enabled on the ADR Ledger production
-  service (off by default); described here for review.* Only relevant when the ADR Ledger service has this
+- **Encrypted original sent with each record (`adr-escrow/3`).** *Required on the ADR Ledger Taiwan production service
+  since 2026-12-13.* Only relevant when the ADR Ledger service has this
   feature enabled for your tenant (otherwise nothing changes). Configure `custody` on the interceptor's own
   `LedgerClient` exactly as for the SDK (`{ ownerPublicKey, operatorPublicKey, custodianPublicKey,
   custodianBackupPublicKey?, operatorKeyId?, custodianKeyId? }` (`deployerPublicKey` is refused since v0.1.11); for `adrl-mcp-proxy`:

@@ -1,15 +1,93 @@
 ---
-title: Encrypted escrow of originals (retired)
-nav: Encrypted escrow (retired)
-description: "The legacy encrypted escrow of originals (adr-escrow/1 and /2) is retired as of spec v0.1.12 (2026-12-12): no new escrow ciphertext is accepted and the SDK's escrow option refuses to start; ciphertext stored before can still be listed, downloaded and decrypted."
+title: Escrow of originals
+nav: Escrow of originals
+description: "Each record's original is encrypted inside your systems and handed to ADR Ledger together with its fingerprint; it is opened only on a court order, an arbitration award or both sides' consent, and every opening is publicly logged first. SDK custody settings, retrieving your own copy, the opening procedure, the transition period and retention."
 group: integrate
 order: 80
-lede: The legacy encrypted escrow of originals (formats adr-escrow/1 and /2) is retired as of spec v0.1.12 (2026-12-12) and no longer accepts new ciphertext. This page explains how each interface behaves now, how to retrieve and decrypt ciphertext stored before, and what to change when you upgrade the SDK.
+lede: When a record is sent, the SDK encrypts the original into a sealed package and sends it in the same request as the fingerprint. ADR Ledger stores it and, in the normal course, neither can nor does open it. This page covers the settings, how to retrieve your own copy, and when a copy can be opened.
 ---
+
+> [!note] **Transition period (announced 13 December 2026).** The "custodian" (the party holding the inner key) is currently ADR Ledger itself, and one person can approve an opening, so technically ADR Ledger could open a copy. Every opening must first be written to the public opening log; without that entry nothing can be decrypted. Next comes two-person approval, then an outside custodian holding the inner key. Each change is announced in advance, and copies already sent never need to be re-sent.
+
+## Why the original is escrowed {#why}
+
+After an incident the originals are normally handed over by whoever installed the SDK (for example the AI vendor) under the parties' contract, with a deadline written into it (fourteen days in the three-party agreement). The escrowed copy is the fallback: if the originals aren't handed over, or the two sides dispute what was handed over, ADR Ledger can be asked to open its copy on a court order, an arbitration award or both sides' consent.
+
+Every plan sends the encrypted copy, including the free plan; only an Enterprise plan can agree in writing to keep fingerprints only (see [Fingerprints only](#hash-only)).
+
+## How it works {#how}
+
+- Each original (the full record and its master secret m) is encrypted with a random content key (AES-256-GCM) and padded to a multiple of 4096 bytes, so the size doesn't reveal how long the content is.
+- The content key is then locked twice: once for you (with your public key, so you can retrieve and open it any time), and once with two locks for opening: an outer lock with ADR Ledger's operator key and an inner lock with the custodian's key. Both are needed.
+- The encrypted copy and the fingerprint are written in the same request and the same database transaction; if either is missing the record is refused. The receipt carries a hash of the encrypted copy (`escrow_sha256`), so anyone can later check that what ADR Ledger holds is exactly what it received.
+- Both opening private keys are stored only encrypted under cloud key management service (KMS) keys; the server running the website and API has no permission to decrypt, and every use leaves a cloud audit log entry.
+
+## SDK settings {#sdk}
+
+TypeScript:
+
+```ts
+const client = new LedgerClient({
+  // ...your existing settings...
+  custody: {
+    ownerPublicKey,      // your own public key; the private key stays with you
+    operatorPublicKey,   // outer (ADR Ledger operator) public key
+    custodianPublicKey,  // inner (custodian) public key
+    operatorKeyId,       // fingerprint of the outer key, checked against the key fingerprints page
+    custodianKeyId,      // fingerprint of the inner key
+  },
+});
+```
+
+Python uses the same names in snake_case: `custody={"owner_public_key": ..., "operator_public_key": ..., "custodian_public_key": ..., "operator_key_id": ..., "custodian_key_id": ...}`.
+
+- Generate your own key pair with `python -m adr_ledger.escrow keygen owner-key.json` (or `npx tsx tools/escrow/cli.mts keygen owner-key.json` in the repo): keep the private key file, and put the printed `public_key` into `ownerPublicKey`.
+- Compare the outer and inner public keys with the [key fingerprints page](https://adrledger.com/en/keys/) (listed once the key ceremony is complete) and `GET /v1/public/escrow-layer-keys`, then **pin them in your configuration**; put the fingerprints in `operatorKeyId` / `custodianKeyId`, and the SDK refuses to start if they don't match the keys.
+- `includeRawInput` / `include_raw_input` (default `true`): the user's own words (`input_summary`) are kept in the full record, so they are escrowed too. With `false` they are not written to the record at all, neither locally nor in escrow.
+- If the service requires escrow and `custody` is not set, submissions are refused (422 `escrow_required`); actions held by default, such as payments and deletions, do not run.
+- The MCP interceptor (the second recording channel) takes the same `custody` fields; see [MCP interceptor](mcp.md).
+
+## Retrieving your own copy {#owner}
+
+`GET /v1/escrow/sealed/{record_hash}` (tenant API token) returns the envelope; open it locally with your own private key:
+
+```bash
+adr-verify bundle.json --escrow envelope.json --escrow-key owner-key.json
+```
+
+The verifier recomputes the fingerprint and checks it against the receipt and proof bundle. Every retrieval is written to your access log.
+
+## When a copy can be opened {#release}
+
+Only three cases: **a court order, an arbitration award, or both sides' consent**. Court and arbitration documents must be notarized; consent must be signed by both sides with certificates from a licensed certification authority, or notarized. The procedure:
+
+1. ADR Ledger verifies the authorizing document and checks that every record is escrowed and its keys are not destroyed;
+2. an approver approves (one during the transition period; two later);
+3. the opening is written to the [public opening log](#log) **first**;
+4. the outer and inner layers each check that entry before decrypting; the content is immediately re-encrypted to a one-time public key supplied by the requester, and ADR Ledger keeps no opened content;
+5. your access log records the time of the opening, and later certificates state "released under authorization" and the number of approvers.
+
+The requester opens the release package in the verifier with its one-time private key and recomputes the fingerprints. An opening is quoted per case, the same as an evidence certificate (NT$ 15,000–30,000), and paid by the requesting side.
+
+## Public opening log {#log}
+
+`GET /v1/public/escrow-releases` (no sign-in) and the public mirror file `regions/<region>/escrow-releases.json`. Each entry holds only record fingerprints, a hash of the authorizing document, the type of authorization (court, arbitration, mutual consent), approver codes and their number, and the time; no content, customer codes or case numbers. Entries written during the single-approver period carry `approvals_required: 1` and the disclosure date `single_approver_disclosed: "2026-12-13"`. The layer key fingerprints, the KMS keys protecting them and the current opening rules are at `GET /v1/public/escrow-layer-keys` (`policy`) and on the [key fingerprints page](https://adrledger.com/en/keys/).
+
+## Retention {#retention}
+
+As agreed, at least five years from receipt. After that the opening keys are destroyed and the encrypted copy can never be opened again. Deleting originals on your side (`destroyOriginals` / `destroy_originals`) deletes only the local copy and does not affect the copy ADR Ledger keeps; a tenant cannot ask ADR Ledger to destroy it early (`POST /v1/escrow/sealed/deletions` always answers 403 `deletion_not_permitted`).
+
+## Fingerprints only {#hash-only}
+
+An Enterprise plan can agree in writing to keep fingerprints only, with no encrypted copy. The ADR Ledger operator sets this under the contract; `GET /v1/escrow/sealed-mode` shows the current mode (`required` or `hash_only`). Certificates mark each such record "original not in escrow", and after an incident only whoever installed the SDK can supply the original.
+
+## Legacy encrypted escrow (retired) {#legacy}
+
+The rest of this page covers a different, older escrow (formats adr-escrow/1 and /2, encrypted to the business's own recipient key) that was in use before v0.1.12. It is not the escrow of originals described above, and it was retired in spec v0.1.12 (2026-12-12).
 
 > [!warn] **Retired - do not configure it.** If the SDK is given the `escrow` option (TypeScript) or `escrow=` (Python), `LedgerClient` throws `RecordInputError` and refuses to start.
 
-## What was retired {#retired}
+### What was retired {#retired}
 
 | Interface | From v0.1.12 |
 |---|---|
@@ -22,7 +100,7 @@ lede: The legacy encrypted escrow of originals (formats adr-escrow/1 and /2) is 
 
 Fingerprint evidence is unaffected: `record*` submissions, receipts, proof bundles and verification work exactly as before.
 
-## Ciphertext stored before {#existing}
+### Ciphertext stored before {#existing}
 
 Escrow ciphertext stored with ADR Ledger before v0.1.12 stays stored. You can:
 
@@ -42,7 +120,7 @@ The verifier also accepts envelopes directly: `adr-verify bundle.json --escrow e
 
 > [!warn] **Lose the private key and the escrow ciphertext can never be opened.** ADR Ledger holds no key material and cannot recover it for you.
 
-## What to change when upgrading the SDK {#migrate}
+### What to change when upgrading the SDK {#migrate}
 
 1. Remove the `escrow` option from the `LedgerClient` configuration, or it will not start.
 2. Remove any calls to `flushEscrow` / `exportEscrow` (or the Python equivalents).

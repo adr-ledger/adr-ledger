@@ -60,6 +60,8 @@ interceptServer(mcpServer, ic);                   // or interceptClient(client, 
   "unclassifiedPolicy": "closed" }
 ```
 
+When the service requires escrow, add `custody` under `ledger` (same fields as the SDK, see [Escrow of originals](escrow.md#sdk)); without it records are refused.
+
 Key files hold base64url and must be mode 0600, or the proxy refuses to start.
 
 ## How tools are classified {#classify}
@@ -93,7 +95,7 @@ Trace resolution order: explicit, then `_meta["dev.adr-ledger/trace_id"]`, then 
 | Where | How | What it sees |
 |---|---|---|
 | Your side (whoever holds both original stores) | `reconcileStores({ sdkStores, interceptorStores, reconcileKey? })` | Real traces and content; which records are still queued |
-| ADR Ledger side (when the tenant enabled reconcile tags) | `GET /v1/reconcile/report` | `paired`, `content_mismatch`, `sdk_only`, `interceptor_only`, `pending`; ADR Ledger never sees traces, tool names or arguments |
+| ADR Ledger side (when the tenant enabled reconcile tags) | `GET /v1/reconcile/report` | `paired`, `content_mismatch`, `sdk_only`, `interceptor_only`, `pending`; ADR Ledger never receives traces, tool names or arguments in plain form |
 
 `reconcile_tag` is an HMAC under the tenant's reconciliation key: the first half pairs records, the second half compares content. This plaintext field is off by default and is switched on by the tenant under "Optional fields" in the console. While it is off, records carrying a tag are rejected (422 `optional_field_disabled`) - which blocks payments - so turn it on first.
 

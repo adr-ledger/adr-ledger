@@ -22,6 +22,7 @@ Checks, in order:
 | 7 | Signing key belongs to the agent and is active | 403 | `unknown_key` / `key_revoked` | Use a valid key; revoked keys cannot submit |
 | 8 | Ed25519 signature valid | 422 | `bad_signature` | Key and key id do not match, or the submission was altered |
 | 8a | `vendor_id` / `deployer_id` match the registration; when the agent is registered to serve a party, a code that is present must be that party (a missing code is accepted and inferred from the agent registration: the response carries `party_inferred: "agent_registration"`) | 422 | `party_tag_mismatch` | See `details.problems[]`; records cannot be labelled with unregistered parties |
+| 8b | When the service requires escrow, the same request must carry the encrypted original, matching this record and sealed to the current layer keys (not needed under a written fingerprints-only agreement) | 422 | `escrow_required` / `escrow_hash_mismatch` / `escrow_mismatch` / `escrow_layer_key_unknown` / `escrow_wrap_unsupported` | Set `custody` in the SDK (see [Escrow of originals](escrow.md#sdk)); `escrow_layer_key_unknown` means a pinned key was retired — compare with the key fingerprints page again |
 | 9 | Same `record_hash` already present: byte-identical submission and signature returns 200 with the original receipt; otherwise | 409 | `record_hash_conflict` | Same fingerprint, different content; the SDK then fetches the original receipt with GET and compares |
 | 10 | Write failed, database unavailable | 503 | `unavailable` (with `Retry-After`) | Retry with **the same** submission; do not regenerate it |
 
@@ -35,7 +36,8 @@ Success: 201 with the receipt. Re-sending the same submission: 200 with the same
 |---|---|---|---|
 | `not_found` | 404 | lookups | Not found. Console APIs also answer 404 when you have no access, never revealing whether a record exists |
 | `bad_request` | 400 | query parameters | Malformed parameter |
-| `escrow_format_retired` | 410 | `POST /v1/escrow`, recipient key registration | The legacy encrypted escrow was retired in v0.1.12; nothing is written. See [Encrypted escrow (retired)](escrow.md) |
+| `escrow_format_retired` | 410 | `POST /v1/escrow`, recipient key registration | The legacy encrypted escrow was retired in v0.1.12; nothing is written. See [Legacy encrypted escrow (retired)](escrow.md#legacy) |
+| `deletion_not_permitted` | 403 | `POST /v1/escrow/sealed/deletions` | A tenant cannot destroy the encrypted original ADR Ledger keeps; ADR Ledger destroys the keys when the retention ends. See [Retention](escrow.md#retention) |
 | `forbidden` | 403 | console | A co-client (read-only) called an operation reserved for the contracting party |
 | `conflict` / `idempotency_conflict` | 409 | console | State conflict; the same `Idempotency-Key` was sent with different content |
 | `unavailable` | 503 | all | Retry later |
