@@ -112,6 +112,8 @@ HPKE（RFC 9180）base mode、single-shot：
 
 > **狀態：尚未在 ADR Ledger 正式服務啟用（服務端預設關閉）。** 本節公開供檢視；正式啟用時另行公告。
 
+> **v0.1.13**：過渡期單一營運者模式（核准人數可設為 1、保管方層由 ADR Ledger 以獨立 KMS 金鑰自管）見 §7.14；預設仍為兩人核准。
+
 > 依據：研究報告 `2026-12-11-escrow-custody/report.md` §2、§4、§6、§7、§8（第 1 期「密封保管」範圍）＋使用者 12-11 決定（以本節為準）。
 > 本節**只新增**：`adr-escrow/1`、`/2`、`POST /v1/escrow`（背景上傳、不阻擋送件）的格式與語意不變，舊密文照舊可開。
 > **啟用前提（必讀）**：正式對客戶啟用強制託管前，官網「ADR Ledger 只收指紋、看不到內容」的說法與條款必須先調整為「過渡期 ADR Ledger 技術上可在兩人核准下開啟原文，且每次開啟都公開記錄」。程式以兩道閘門擋：服務正式模式 `ADRL_ESCROW_CUSTODY=required` 而未設 `ADRL_ESCROW_DISCLOSURE_PUBLISHED` 即拒啟；部署前 `infra:preflight` 之 `escrow_disclosure` 檢查不過即不得部署（§7.9）。
@@ -231,7 +233,9 @@ HPKE（RFC 9180）base mode、single-shot：
 | `ADRL_ESCROW_DISCLOSURE_PUBLISHED=YYYY-MM-DD` | 官網／條款已改為過渡期說法之日期；正式模式 `required` 缺此值拒啟 |
 | `ADRL_ESCROW_BACKUP_RETENTION_DAYS` | 預設 35 |
 | `ADRL_ESCROW_AUTH_ROOTS_FILE` | 授權書釘選根憑證（PEM bundle） |
+| `ADRL_ESCROW_RELEASE_MIN_APPROVERS`、`ADRL_ESCROW_SINGLE_APPROVER_DISCLOSED`、`ADRL_ESCROW_CUSTODIAN_MODE` | v0.1.13，見 §7.14 |
 | 部署清單 `escrow_custody{mode, disclosure_published_at, custodian_project_id}` | `infra:preflight`：`mode=required` 而 `disclosure_published_at` 未設 → `escrow_disclosure` 失敗；`custodian_project_id` 須填且不得等於 `gcp.project_id` |
+| 部署清單（v0.1.13 增）`custodian_mode`、`operator_seal_kms_key`、`custodian_seal_kms_key`、`release_min_approvers`、`single_approver_disclosed_at` | `release_min_approvers=1` 而 `single_approver_disclosed_at` 未設 → `escrow_single_approver` 失敗；`custodian_mode=adr_managed_kms` 時改查兩把封存金鑰皆填、不同、在資料落地區域（不要求獨立專案）；未填 `custodian_mode` 視為 `pam_project`（上列規則照舊） |
 
 ### 7.10 密文分層到不可改寫物件儲存（v0.1.10 增補，E2）
 
@@ -377,3 +381,73 @@ HPKE（RFC 9180）base mode、single-shot：
 | `escrow_wraps_destroyed`（租戶鏈，當事人請求執行時） | 另帶 `part`、`retained_record_hashes` |
 | 請求狀態 | 新增 `partially_executed`；拒絕理由新增 `other_parties_interest` |
 | SDK 事件 | 新增 `hold_check_skipped` |
+
+### 7.14 過渡期單一營運者模式：核准人數可設定、保管方層由 ADR Ledger 自管（v0.1.13 增補，2026-12-12）
+
+> 依據：2026-12-12 決定先以現狀小規模開啟原文強制託管——過渡期保管方層也由 ADR Ledger 自己保管，同時準備下一階段（兩人核准、外部保管方）。本節為**純增補**：`adr-escrow/3` 信封、包裝、紀錄、收據、日誌項目、STH、證明包格式皆不變；schema 檔與跨語言向量不變；v0.1.13 以前寫入之公開事件與證明書照舊可驗。**預設行為不變**（核准人數預設 2、保管方層預設為 §7.6 之獨立專案＋PAM）；只有營運者明示設定且已公開揭露時才進入單一營運者模式。
+
+#### 7.14.1 核准人數
+
+| 項目 | 規則 |
+|---|---|
+| 設定 | `ADRL_ESCROW_RELEASE_MIN_APPROVERS`：1–5 之整數，預設 2。適用於釋出（§7.6 步驟 3）與保管方移交（§7.8 第 3 步）寫入公開釋出鏈前之核准數 |
+| 揭露閘門 | 設為 1 時必須同時設 `ADRL_ESCROW_SINGLE_APPROVER_DISCLOSED=YYYY-MM-DD`（官網與條款開始說明「過渡期得由單一營運者核准開啟」之日期）；正式模式缺此值**拒絕啟動**；部署前檢查 `escrow_single_approver` 同樣把關（部署清單 `escrow_custody.release_min_approvers`、`single_approver_disclosed_at`） |
+| 兩層各自驗票 | ADR Ledger 層與保管方層之實作以**自己釘選之設定**決定最低核准數（不採信票面或事件所載）；任何設定低於 1 一律拒絕。單一營運者期間兩層皆設 1；恢復兩人核准時兩層與服務一起改回 2，此後只有一人核准之票兩層皆拒（`approvals_insufficient`） |
+| 不變 | 「先寫公開釋出鏈才能解」不因核准人數而改變：未寫入公開釋出鏈之票，兩層一律拒絕（`not_logged`／`bad_log_event`），服務端 `ticket()` 照舊 409 `not_logged` |
+
+公開事件 `escrow_release_logged`、`escrow_custodian_handover_logged` 之本文自 v0.1.13 起另帶：
+
+| 欄位 | 意義 |
+|---|---|
+| `approver_count` | 本次實際核准之不同核准人數（＝`approvers` 之長度） |
+| `approvals_required` | 寫入當時之最低核准數 |
+| `single_approver_disclosed` | 只在 `approvals_required = 1` 時出現：揭露日期。外界據此看出該次是在單人核准期間開啟 |
+
+v0.1.13 以前之事件沒有上述欄位，當時規則固定為兩人核准，讀取端一律以 `approvals_required = 2` 呈現。`GET /v1/public/escrow-layer-keys` 另回 `policy`：`{approvals_required, single_approver_period, single_approver_disclosed, custodian_mode, log_before_unwrap: true}`。證明書 `original_custody.releases[]` 每次釋出另帶 `approver_count`、`approvals_required`（06-certificate v0.1.13 增補）。
+
+#### 7.14.2 保管方層由 ADR Ledger 自管（`adr_managed_kms`）
+
+| 項目 | 規則 |
+|---|---|
+| 設定 | `ADRL_ESCROW_CUSTODIAN_MODE`：`pam_project`（預設，§7.6 之獨立專案＋PAM）｜`adr_managed_kms`（本節）｜`external`（外部保管方以自己的 HSM 實作保管方層）。只是公開聲明（`policy.custodian_mode`），不改任何資料格式 |
+| 金鑰保存 | 保管方層 X25519 私鑰只以**與 ADR Ledger 層不同之 Cloud KMS 對稱金鑰**加密後保存（AAD `adr-ledger/escrow-layer-key/<key_id>`，同 §7.6）；可與服務同一雲端專案，但須為獨立金鑰（建議獨立金鑰圈）、由獨立服務帳號持有解密權；兩層密文皆存於秘密管理服務，釘選版本號取用 |
+| 權限 | 只有釋出執行程序（release runner）之兩個服務帳號各自能解密自己那一層；ADR Ledger 主服務（API）之服務帳號以拒絕政策（deny policy）明文拒絕任何 KMS 解密；金鑰儀式執行人只有加密與寫入密文之權限。每次解密、每次代為產生執行權杖皆入雲端稽核紀錄 |
+| 登記 | 層金鑰登記（`POST /v1/admin/escrow/layer-keys`）新增選填 `seal_kms_key`（KMS 金鑰資源名，不是秘密），寫入公開事件 `escrow_layer_key_registered` 之本文並於 `GET /v1/public/escrow-layer-keys` 公開；ADR Ledger 層與任一現行保管方層不得填同一把 KMS 金鑰（409）。v0.1.13 以前登記之金鑰此欄為 `null` |
+| PAM | 本模式不使用 PAM；日後改兩人核准時依 §7.14.6 改回 `pam_project` 或換外部保管方 |
+| 誠實揭露（殘餘風險） | 兩層都由 ADR Ledger 同一組營運者控制。程式閘門（先寫公開釋出鏈、核准簽章、兩層各自驗票）擋得住程式錯誤、單一帳號被盜與「不留紀錄的開啟」，擋不住營運者本人刻意開啟——但任何開啟都必須先在公開釋出鏈留下 ADR Ledger 簽章之事件，事後無法抹除。正式啟用前官網與條款須如實說明（§7「啟用前提」） |
+
+#### 7.14.3 金鑰儀式
+
+1. 產生 X25519 金鑰對（記憶體內），以該層 KMS 金鑰加密私鑰（AAD 綁 key_id），立即歸零明文；密文寫入秘密管理服務新版本。輸出只含：`layer`、`key_id`（＝指紋，§4 `escrowKeyId`）、`public_key`、`seal_kms_key`、秘密版本名、登記本文。私鑰與 KMS 密文不輸出。
+2. 以釋出執行程序之服務帳號身分解密一次、比對 key_id（只回 ok）；以 ADR Ledger 主服務帳號身分嘗試解密，必須被拒。
+3. 登記公鑰（公開事件）；官網金鑰指紋頁另列兩層金鑰之指紋與 KMS 金鑰資源名（正式公開時）。
+4. 乾跑：以假 KMS 與記憶體秘密庫完整跑過 1–2（不連任何雲端）。
+
+#### 7.14.4 小規模：密文留在資料庫
+
+未設 `ADRL_ESCROW_TIER_STORE`（§7.10）時，內容密文留在資料庫（`escrow.sealed`，只增、不可改刪之資料庫閘門照舊），由資料庫之時間點還原與每日備份保護；收件、取回、釋出、移交、刪除皆不受影響。每日分層工作於未設定儲存時不視為錯誤：只回報資料庫中密文之筆數與位元組數，並在達到啟用門檻時提醒建立不可改寫儲存。啟用分層後，既有密文依 §7.10 搬移，格式不變。
+
+#### 7.14.5 釋出執行程序
+
+不常駐。由營運者手動觸發之一次性程序（與服務同一映像、同一主機，但不在 API 程序內）：ADR Ledger 層與保管方層各以自己的一小時執行權杖解密（權杖由營運者代為產生、只寫入記憶體檔案系統）；寫保管紀錄所需之 ADR Ledger 簽章與服務相同。輸出之釋出包內容已封給申請人之一次性公鑰（§7.6 步驟 5）。
+
+#### 7.14.6 升級路徑（資料格式不變）
+
+| 階段 | 核准 | 保管方層 | 換手方式 |
+|---|---|---|---|
+| 1 過渡期單一營運者（本節） | 1 人（已揭露） | ADR Ledger 自管：獨立 KMS 金鑰 | — |
+| 2 兩人核准 | 2 人：程式核准簽章＋雲端 PAM 一人申請、另一人核准 | ADR Ledger 獨立雲端專案（§7.6） | 新保管方層金鑰登記 → §7.8 移交（重新包裝、退役舊鑰、銷毀舊 KMS 版本）；核准人數改回 2 |
+| 3 外部保管方（例：國內許可憑證機構、HSM 服務＋託管代理機構） | 依保管方合約（其 HSM 內之多人核准）＋本規格程式閘門 | 外部保管方自己的 HSM 實作保管方層 | 同上，§7.8 移交至外部保管方公鑰 |
+
+每一階段換手都先寫公開事件（移交事件、舊鑰退役事件），內容密文不動；官網與條款於換手生效前更新。
+
+#### 7.14.7 新增錯誤與事件欄位
+
+| 項目 | 變更 |
+|---|---|
+| `escrow_release_logged`／`escrow_custodian_handover_logged`（公開釋出鏈） | 本文另帶 `approver_count`、`approvals_required`、（=1 時）`single_approver_disclosed` |
+| `escrow_layer_key_registered`（公開釋出鏈） | 本文另帶選填 `seal_kms_key` |
+| `POST /v1/admin/escrow/layer-keys` | 選填 `seal_kms_key`；格式不符 400；與另一層現行金鑰同一把 KMS 金鑰 409 |
+| `GET /v1/public/escrow-layer-keys` | 另回 `policy`；`keys[]` 另帶 `seal_kms_key` |
+| `…/approvals` 回應 | `required` 為現行設定值（不再固定 2） |
+| 設定 | `ADRL_ESCROW_RELEASE_MIN_APPROVERS`、`ADRL_ESCROW_SINGLE_APPROVER_DISCLOSED`、`ADRL_ESCROW_CUSTODIAN_MODE` |
