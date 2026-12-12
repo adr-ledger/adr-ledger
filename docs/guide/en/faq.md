@@ -49,7 +49,7 @@ No. The demo environment and the local development ledger use a public demo key 
 
 ## How is it priced? {#pricing}
 
-The free plan covers up to 100,000 records a month and up to 5 AI agents; fingerprints are kept permanently, proof bundles can be downloaded at any time, and the verifier is always free. Volume beyond that is billed separately by arrangement. Enterprise plans (three-party mode, encrypted escrow, single sign-on and more) and evidence certificates are priced separately - see [Pricing](https://adrledger.com/en/#pricing). We are in early partnerships; nothing here is a formal quote.
+The free plan covers up to 100,000 records a month and up to 5 AI agents; fingerprints are kept permanently, proof bundles can be downloaded at any time, and the verifier is always free. Volume beyond that is billed separately by arrangement. Enterprise plans (a written three-party agreement with service levels, single sign-on, higher limits) are by arrangement, and evidence certificates are priced per request - see [Pricing](https://adrledger.com/en/#pricing). "Three-party mode" means the AI vendor and the business using the AI both connect and get equal access to the same records: inviting the other side from the console works on any plan, while the written three-party agreement is part of the Enterprise plan. We are in an invitation-only pilot and nothing is charged during the pilot; nothing here is a formal quote.
 
 ## When will it be generally available? {#ga}
 

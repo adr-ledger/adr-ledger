@@ -4,7 +4,7 @@
 
 ADR Ledger（Agent Data Recorder）是 AI 代理人的「黑盒子」：AI 代理人每次對外動作（發購物金、寄信、查個資、下單）之前與之後，各記一筆紀錄，交給獨立的第三方日誌存證。紀錄的**原文留在導入 AI 的企業自己的環境**，送出去的只有雜湊（指紋）與少數明文欄位；ADR Ledger 回傳簽章收據，並把每筆紀錄放進只增不改的 Merkle 日誌（RFC 6962）。出事時，網路商店、AI 廠商、顧客或第三方鑑定人都可以用本 repo 的**開源驗證器**離線核對：原文與當時送出的指紋是否一致、紀錄有沒有被抽換或刪除。
 
-目前為**技術預覽**（0.1.0-preview）：介面與格式可能調整，尚非正式服務。
+套件目前為**預覽版**（0.1.0-preview）：介面與格式可能調整。ADR Ledger 正式服務目前採邀請制試辦。
 
 官網：<https://adrledger.com>　開發者文件：<https://adrledger.com/docs/>（與本 repo 的 [`docs/guide/`](docs/guide/zh/index.md) 同源）
 
@@ -69,7 +69,7 @@ npm run scan                        # 發布前清查（金鑰、權杖、絕對
 
 ADR Ledger (Agent Data Recorder) is the black box for AI agents. Before and after every outbound action an agent takes (issuing store credit, sending an email, reading personal data, placing an order), the SDK records an entry and submits it to an independent third-party log. **The original record stays in the deploying company's own environment**; only hashes (fingerprints) and a few plaintext fields are sent. ADR Ledger returns a signed receipt and appends the entry to an append-only Merkle log (RFC 6962). When something goes wrong, the online shop, the AI vendor, the customer or an independent expert can use the **open-source verifier** in this repository to check offline whether an original matches the fingerprint submitted at the time, and whether entries were replaced or removed.
 
-Status: **technical preview** (0.1.0-preview). Interfaces and formats may change; this is not yet a production service.
+Status: packages are a **preview release** (0.1.0-preview); interfaces and formats may change. The ADR Ledger production service is currently an invitation-only pilot.
 
 Website: <https://adrledger.com> · Developer docs: <https://adrledger.com/en/docs/> (same source as [`docs/guide/`](docs/guide/en/index.md) in this repository)
 

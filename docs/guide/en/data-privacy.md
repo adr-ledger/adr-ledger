@@ -7,7 +7,7 @@ order: 130
 lede: ADR Ledger receives or keeps only the data listed below; anything else is refused. Each row says why it is needed, how long it is kept and whether it is plaintext.
 ---
 
-> [!note] This page describes the technical-preview design. The binding terms will be the data processing agreement signed with the contract. Whether something is personal data depends on the facts of each case; nothing here is legal advice.
+> [!note] This page describes the design during the invitation-only pilot. The binding terms will be the data processing agreement signed with the contract. Whether something is personal data depends on the facts of each case; nothing here is legal advice.
 
 ## Three things ADR Ledger never gets {#never}
 

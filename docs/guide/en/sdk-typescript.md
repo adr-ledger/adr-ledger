@@ -12,7 +12,7 @@ lede: "The @adr-ledger/sdk interface v0.1 is frozen: the names, parameters, retu
 Requires Node.js 22.13 or later (uses the built-in `node:sqlite`; no native modules). Works from ESM and CommonJS.
 
 ```bash
-# Technical preview: not yet on npm - install the tarballs packed from the repo (packing is shown in Quickstart)
+# During the pilot: not yet on npm - install the tarballs packed from the repo (packing is shown in Quickstart)
 npm install ./adr-ledger-core-0.1.0-preview.tgz ./adr-ledger-sdk-0.1.0-preview.tgz
 # After release (previews are published under the preview tag; @adr-ledger/core comes along)
 npm install @adr-ledger/sdk@preview

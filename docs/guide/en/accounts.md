@@ -20,7 +20,7 @@ API keys (used by the SDK to send records) are separate from console sign-in: ch
 
 ## Signing up {#signup}
 
-During the technical preview, production sign-up is **by invitation**. Only these addresses can create an account:
+Production is an invitation-only pilot for now, so sign-up is **by invitation**. Only these addresses can create an account:
 
 - addresses invited by a company member or by a counterparty (invitations last 7 days);
 - addresses allowed by the ADR Ledger operator (they receive a "Your sign-up is ready" e-mail);

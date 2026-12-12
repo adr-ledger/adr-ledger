@@ -12,7 +12,7 @@ lede: "The Python SDK mirrors the TypeScript SDK: methods are snake_case (record
 Requires Python 3.10 or later. The only dependency is `cryptography` (>=41, <52); SQLite comes from the standard library.
 
 ```bash
-# Technical preview: not yet on PyPI - install the wheel built from the repo
+# During the pilot: not yet on PyPI - install the wheel built from the repo
 pip install ./adr_ledger_sdk-0.1.0rc0-py3-none-any.whl
 # After release (previews need --pre)
 pip install --pre adr-ledger-sdk

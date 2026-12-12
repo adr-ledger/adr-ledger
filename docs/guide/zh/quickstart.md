@@ -12,7 +12,7 @@ lede: 約 10 分鐘，全部在你自己的電腦上：啟動本機 ledger → �
 ## 0. 準備 {#prepare}
 
 - Node.js 22.13 以上（SDK 使用內建的 `node:sqlite`）
-- 本 repo 的原始碼（`git clone` 即可，不需帳戶）
+- ADR Ledger 的完整原始碼（含本機開發用 ledger 服務；目前以早期合作方式提供，聯絡 hello@adrledger.com）。開源的規格、SDK 與驗證器在 [GitHub：adr-ledger/adr-ledger](https://github.com/adr-ledger/adr-ledger)。
 
 在 repo 根目錄安裝並建置（第一次約 2–3 分鐘）：
 

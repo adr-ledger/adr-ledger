@@ -12,7 +12,7 @@ lede: "@adr-ledger/sdk 介面 v0.1 已凍結：下列名稱、參數、回傳形
 需求：Node.js ≥ 22.13（使用內建 `node:sqlite`，不需要原生模組）。ESM 與 CommonJS 皆可。
 
 ```bash
-# 技術預覽：套件尚未發布到 npm，先以 repo 打包出的檔案安裝（打包方式見「快速上手」）
+# 試辦期間：套件尚未發布到 npm，先以 repo 打包出的檔案安裝（打包方式見「快速上手」）
 npm install ./adr-ledger-core-0.1.0-preview.tgz ./adr-ledger-sdk-0.1.0-preview.tgz
 # 正式發布後（預覽版以 preview 標籤發布；會連 @adr-ledger/core 一起裝）
 npm install @adr-ledger/sdk@preview

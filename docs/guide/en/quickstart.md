@@ -12,7 +12,7 @@ lede: About 10 minutes, all on your own machine - start a local ledger, send thr
 ## 0. Prerequisites {#prepare}
 
 - Node.js 22.13 or later (the SDK uses the built-in `node:sqlite`)
-- This repository (`git clone` it; no account needed)
+- The full ADR Ledger source, including the local development ledger service (currently shared with early partners; contact hello@adrledger.com). The open-source spec, SDKs and verifier are on [GitHub: adr-ledger/adr-ledger](https://github.com/adr-ledger/adr-ledger).
 
 Install and build from the repo root (2-3 minutes the first time):
 
