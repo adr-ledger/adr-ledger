@@ -45,6 +45,9 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: npm
 
+      - name: npm CLI with Trusted Publishing support
+        run: npm install -g npm@^11.5.1
+
       - name: Install and build
         run: |
           npm ci
@@ -52,6 +55,7 @@ jobs:
 
       - name: Publish (core → sdk → mcp-interceptor → verifier)
         env:
+          # Trusted Publishing (OIDC) is used when NPM_TOKEN is not set; the token was only for the first publish.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
