@@ -1,6 +1,6 @@
 {
   "name": "@adr-ledger/mcp-interceptor",
-  "version": "0.1.0-preview",
+  "version": "0.1.0-preview.1",
   "description": "ADR Ledger MCP interceptor: second write path for MCP tools/call (client wrapper, server middleware, stdio proxy) + reconciliation",
   "keywords": [
     "adr-ledger",
@@ -48,8 +48,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@adr-ledger/core": "0.1.0-preview",
-    "@adr-ledger/sdk": "0.1.0-preview",
+    "@adr-ledger/core": "0.1.0-preview.1",
+    "@adr-ledger/sdk": "0.1.0-preview.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^3.25.0"
   },

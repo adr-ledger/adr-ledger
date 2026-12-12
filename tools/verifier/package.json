@@ -1,6 +1,6 @@
 {
   "name": "@adr-ledger/verifier",
-  "version": "0.1.0-preview",
+  "version": "0.1.0-preview.1",
   "description": "ADR Ledger 開源驗證器（CLI＋離線網頁）：不經 ADR Ledger 之線上服務，驗證原文、Merkle 包含證明、ADR Ledger 簽章、時戳與錨定",
   "keywords": [
     "adr-ledger",

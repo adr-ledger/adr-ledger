@@ -4,7 +4,7 @@ Records every MCP `tools/call` to **ADR Ledger** as a *second write path*, with 
 original store — separate from the agent's own SDK records. Comparing the two paths later shows whether both saw the
 same tool calls.
 
-> **Technical preview (0.1.0-preview).** Developer docs: ADR Ledger website, `/docs/` (English `/en/docs/`).
+> **Preview release (0.1.0-preview.1).** Developer docs: ADR Ledger website, `/docs/` (English `/en/docs/`).
 
 **Scope of the claim.** The interceptor runs in the same environment as the agent it records, so its independence is
 limited. Matching records from both paths mean "both write paths saw the same thing"; they do not prove every action

@@ -10,11 +10,9 @@ lede: You do not need to contact ADR Ledger, or trust it, to check a record. The
 ## Install {#install}
 
 ```bash
-# During the pilot: install the tarball packed from the repo (single file, no runtime dependencies)
-npm install -g ./adr-ledger-verifier-0.1.0-preview.tgz
-adr-verify --help
-# After release
+# Single file, no runtime dependencies
 npm install -g @adr-ledger/verifier@preview      # or npx @adr-ledger/verifier@preview --help
+adr-verify --help
 
 # Or build in the repo and run it directly
 npm run build:all

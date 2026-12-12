@@ -4,9 +4,9 @@ Core primitives of the **ADR Ledger** record format v0.1, shared by the SDK, the
 service: JSON canonicalization (JCS + NFC), salted record hashes, per-record secrets, RFC 6962 Merkle trees and proofs,
 Ed25519 signing, record schemas, escrow envelopes (HPKE) and reconciliation tags.
 
-> **Technical preview (0.1.0-preview).** Most applications should depend on
+> **Preview release (0.1.0-preview.1).** Most applications should depend on
 > [`@adr-ledger/sdk`](https://www.npmjs.com/package/@adr-ledger/sdk) instead; this package is installed with it.
-> 技術預覽版；開發者文件見官網 `/docs/`。
+> 預覽版；開發者文件見官網 `/docs/`。
 
 ```bash
 npm install @adr-ledger/core@preview

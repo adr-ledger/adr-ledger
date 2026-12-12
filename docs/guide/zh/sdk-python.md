@@ -12,10 +12,8 @@ lede: Python 版與 TypeScript 版同名同義：方法改成 snake_case（recor
 需求：Python ≥ 3.10。唯一相依套件是 `cryptography`（≥41、<52）；SQLite 用標準庫。
 
 ```bash
-# 試辦期間：套件尚未發布到 PyPI，先以 repo 打包出的 wheel 安裝
-pip install ./adr_ledger_sdk-0.1.0rc0-py3-none-any.whl
-# 正式發布後（預覽版須加 --pre）
-pip install --pre adr-ledger-sdk
+# 預覽版已發布在 PyPI
+pip install adr-ledger-sdk
 ```
 
 PyPI 版本號依 PEP 440 寫作 `0.1.0rc0`，對應 npm 套件的 `0.1.0-preview`。匯入名稱為 `adr_ledger`。

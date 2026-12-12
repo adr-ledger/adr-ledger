@@ -3,10 +3,10 @@
 Python SDK for **ADR Ledger (Agent Data Recorder)** — every agent action, on the record. Same frozen v0.1 interface as
 the TypeScript SDK (`@adr-ledger/sdk`): method names in snake_case, input field names identical.
 
-> **Technical preview.** Distribution version `0.1.0rc0` is the PEP 440 spelling of the npm packages' `0.1.0-preview`
+> **Preview release.** Distribution version `0.1.0rc0` is the PEP 440 spelling of the npm packages' `0.1.0-preview`
 > (pip normalises `0.1.0-preview` to `0.1.0rc0`). The `sdk_version` field the SDK writes into records (`py/0.1.0`) is
 > part of the frozen record format and independent of the distribution version.
-> 技術預覽版。繁體中文開發者文件見官網 `/docs/`（英文 `/en/docs/`）。
+> 預覽版。繁體中文開發者文件見官網 `/docs/`（英文 `/en/docs/`）。
 
 ## Install
 

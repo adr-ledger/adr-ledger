@@ -6,10 +6,10 @@ Before an AI agent acts, the SDK writes the full record to a local store you kee
 (hash), signed with the agent's own key, to the ADR Ledger log. The log returns a signed receipt. Later anyone holding
 the original can prove — with the open-source verifier, without contacting ADR Ledger — that it was not changed.
 
-> **Technical preview (0.1.0-preview).** The service is not yet generally available; interfaces follow the frozen
+> **Preview release (0.1.0-preview.1).** The ADR Ledger service is currently an invitation-only pilot; interfaces follow the frozen
 > v0.1 SDK interface and may only gain new optional fields. Nothing here is legal advice.
 >
-> 技術預覽版。繁體中文開發者文件見官網 `/docs/`（英文 `/en/docs/`）。
+> 預覽版。繁體中文開發者文件見官網 `/docs/`（英文 `/en/docs/`）。
 
 ## Install
 

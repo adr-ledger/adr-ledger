@@ -12,9 +12,7 @@ lede: The SDK records what the agent says it did. The interceptor records again 
 ## Install {#install}
 
 ```bash
-# During the pilot: install the tarballs packed from the repo (depends on @adr-ledger/sdk and @adr-ledger/core)
-npm install ./adr-ledger-core-0.1.0-preview.tgz ./adr-ledger-sdk-0.1.0-preview.tgz ./adr-ledger-mcp-interceptor-0.1.0-preview.tgz
-# After release
+# Depends on @adr-ledger/sdk and @adr-ledger/core
 npm install @adr-ledger/mcp-interceptor@preview @adr-ledger/sdk@preview
 ```
 

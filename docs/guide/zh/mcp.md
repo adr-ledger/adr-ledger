@@ -12,9 +12,7 @@ lede: SDK 記的是代理人「說」它做了什麼；攔截器在 MCP 工具�
 ## 安裝 {#install}
 
 ```bash
-# 試辦期間：以 repo 打包出的檔案安裝（相依 @adr-ledger/sdk、@adr-ledger/core）
-npm install ./adr-ledger-core-0.1.0-preview.tgz ./adr-ledger-sdk-0.1.0-preview.tgz ./adr-ledger-mcp-interceptor-0.1.0-preview.tgz
-# 正式發布後
+# 相依 @adr-ledger/sdk、@adr-ledger/core
 npm install @adr-ledger/mcp-interceptor@preview @adr-ledger/sdk@preview
 ```
 

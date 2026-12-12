@@ -10,11 +10,9 @@ lede: 驗證不必聯絡 ADR Ledger，也不必相信它。驗證器在你自己
 ## 安裝 {#install}
 
 ```bash
-# 試辦期間：以 repo 打包出的檔案安裝（單檔、無執行期相依）
-npm install -g ./adr-ledger-verifier-0.1.0-preview.tgz
-adr-verify --help
-# 正式發布後
+# 單檔、無執行期相依
 npm install -g @adr-ledger/verifier@preview      # 或 npx @adr-ledger/verifier@preview --help
+adr-verify --help
 
 # 或在 repo 內建置後直接執行
 npm run build:all

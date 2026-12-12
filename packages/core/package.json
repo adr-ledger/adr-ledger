@@ -1,6 +1,6 @@
 {
   "name": "@adr-ledger/core",
-  "version": "0.1.0-preview",
+  "version": "0.1.0-preview.1",
   "description": "ADR Ledger spec v0.1 core: canonicalization, record hash, Merkle log, signatures, schemas",
   "keywords": [
     "adr-ledger",

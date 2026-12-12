@@ -121,13 +121,12 @@ await client.close();
 
 ## Installing from packed tarballs (optional) {#packages}
 
-The packages are not yet on npm or PyPI. To try them outside the repo, pack them first:
+Preview releases are published on npm and PyPI; install them in your own project:
 
 ```bash
-npm pack -w @adr-ledger/core -w @adr-ledger/sdk -w @adr-ledger/mcp-interceptor --pack-destination ./adrl-packages
-npm pack ./tools/verifier --pack-destination ./adrl-packages
-# in your project
-npm install /path/to/adrl-packages/adr-ledger-core-0.1.0-preview.tgz /path/to/adrl-packages/adr-ledger-sdk-0.1.0-preview.tgz
+npm install @adr-ledger/sdk@preview          # TypeScript / JavaScript
+pip install adr-ledger-sdk                    # Python
+npm install -g @adr-ledger/verifier@preview  # verifier
 ```
 
-Python wheel: `python -m build sdks/python --wheel --outdir ./adrl-packages` (needs `pip install build`), then `pip install ./adrl-packages/adr_ledger_sdk-0.1.0rc0-py3-none-any.whl`.
+Every npm package carries provenance; `npm audit signatures` confirms it was built from the public repository.

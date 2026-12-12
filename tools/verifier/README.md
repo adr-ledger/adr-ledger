@@ -4,7 +4,7 @@ Open-source, fully offline verifier for **ADR Ledger** records. Give it the orig
 bundle; it checks — without contacting any ADR Ledger service — that the original was not changed, that it is included
 in the signed log, who signed it, and (when provided) the RFC 3161 timestamp and Bitcoin anchor.
 
-> **Technical preview (0.1.0-preview).** Full manual in Traditional Chinese: `README.zh-TW.md` in the source
+> **Preview release (0.1.0-preview.1).** Full manual in Traditional Chinese: `README.zh-TW.md` in the source
 > repository; developer docs on the ADR Ledger website at `/docs/` (English `/en/docs/`).
 
 ## Install / run

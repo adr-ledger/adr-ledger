@@ -23,6 +23,11 @@ All notable changes to this repository are documented here. The format follows
   `bugs` in every `package.json`; `[project.urls]` in the Python SDK.
 - README links to the website and the hosted developer documentation.
 
+## [0.1.0-preview.1] - 2026-12-12
+
+Republished to validate npm Trusted Publishing (no code changes since 0.1.0-preview). Package READMEs and
+developer docs now describe installing from npm and PyPI.
+
 ## [0.1.0-preview] - 2026-12-09
 
 First public technical preview.

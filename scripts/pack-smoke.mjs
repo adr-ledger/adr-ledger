@@ -17,7 +17,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const args = process.argv.slice(2);
 const OUT = args.includes('--out') ? args[args.indexOf('--out') + 1] : null;
 const SKIP_PY = args.includes('--skip-python');
-const VERSION = '0.1.0-preview';
+const VERSION = '0.1.0-preview.1';
 const PY_VERSION = '0.1.0rc0';
 const PKGS = [
   { dir: 'packages/core', name: '@adr-ledger/core', lib: true },

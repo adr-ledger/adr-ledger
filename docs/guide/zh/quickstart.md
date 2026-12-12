@@ -134,13 +134,12 @@ await client.close();
 
 ## 用打包好的套件安裝（選用） {#packages}
 
-套件尚未發布到 npm／PyPI。要在 repo 以外的專案試用，先在 repo 打包：
+套件的預覽版已發布在 npm 與 PyPI，在自己的專案直接安裝：
 
 ```bash
-npm pack -w @adr-ledger/core -w @adr-ledger/sdk -w @adr-ledger/mcp-interceptor --pack-destination ./adrl-packages
-npm pack ./tools/verifier --pack-destination ./adrl-packages
-# 在你的專案
-npm install /path/to/adrl-packages/adr-ledger-core-0.1.0-preview.tgz /path/to/adrl-packages/adr-ledger-sdk-0.1.0-preview.tgz
+npm install @adr-ledger/sdk@preview          # TypeScript／JavaScript
+pip install adr-ledger-sdk                    # Python
+npm install -g @adr-ledger/verifier@preview  # 驗證器
 ```
 
-Python wheel：`python -m build sdks/python --wheel --outdir ./adrl-packages`（需 `pip install build`），再 `pip install ./adrl-packages/adr_ledger_sdk-0.1.0rc0-py3-none-any.whl`。
+每個 npm 套件都附來源證明（provenance），可用 `npm audit signatures` 確認套件由公開倉庫建置。
