@@ -163,6 +163,14 @@ ul.checks li .mk.pass { color: var(--ok); } ul.checks li .mk.fail { color: var(-
 .item.compare ul.checks { padding: 10px 18px 14px; margin: 0; }
 .item.compare ul.checks li { margin: 8px 0; font-size: 14px; }
 .item.compare ul.checks li b { overflow-wrap: anywhere; }
+#authorizations .auth { border: 1px solid var(--rule-strong); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+#authorizations dl.kv { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 4px 12px; font-size: 13px; margin: 6px 0; }
+#authorizations dl.kv dt { color: var(--muted); }
+#authorizations dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+#authorizations .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+#authorizations .tag.legacy { margin-left: 8px; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink); }
+#authorizations li.pass { color: var(--ok); } #authorizations li.fail { color: var(--bad); } #authorizations li.na { color: var(--muted); }
+@media (max-width: 480px) { #authorizations dl.kv { grid-template-columns: 1fr; } }
 .cmp { flex: none; font-weight: 500; font-size: 12px; border-radius: 4px; padding: 0 7px; white-space: nowrap; height: fit-content; background: var(--surface-2); color: var(--ink); line-height: 22px; }
 .cmp-differs, .cmp-exceeds { color: var(--bad); background: var(--bad-bg); }
 .cmp-same, .cmp-within { color: var(--info); background: var(--info-bg); }
@@ -228,6 +236,7 @@ footer b { color: var(--ink); }
     <span class="step-n">02</span>
     <strong>把原文檔與證明包拖進來</strong>
     <p>原文檔（<code>*.original.json</code>：完整紀錄＋該筆的隨機碼「鹽」）與證明包（<code>*.bundle.json</code>，ADR Ledger 提供的驗證檔），或存證證明書。可一次放多筆，例如設定、動作前、動作後三筆。含重複鍵的 JSON 一律視為格式錯誤。</p>
+    <p>也可以放「釋出授權書」（ADR Ledger 開啟原文時依據的文件）：頁面會顯示開啟依據（AI 廠商同意、保險理賠、法院命令或仲裁判斷）與來源文件指紋；一併放同一服務區的證明包，就能驗 ADR Ledger 的簽章。</p>
     <p><button class="primary" id="pick" type="button">選擇檔案</button> <button id="clear" type="button">清除</button></p>
     <input type="file" id="file" multiple accept=".json,application/json" hidden>
     <ul id="files"></ul>

@@ -23,6 +23,19 @@ All notable changes to this repository are documented here. The format follows
   `bugs` in every `package.json`; `[project.urls]` in the Python SDK.
 - README links to the website and the hosted developer documentation.
 
+## [0.1.0-preview.2] - 2026-12-13
+
+### Added
+- Specification v0.1.14–v0.1.15: release authorization `adr-release-authorization/2` with the grounds for opening
+  originals — the AI vendor's consent (`owner_consent`), an insurance claim (`insurer_claim`) and paper letters of a court
+  or arbitral tribunal checked by an approver (`court_letter`, `arbitral_letter`); public release events carry the ground
+  and a source-document fingerprint, never case numbers or names.
+- Verifier: shows a `/2` release authorization (ground, source-document fingerprint, approver check) and labels `/1` as a
+  retired format; certificates state the ground for each release (`releases[].trigger`).
+
+### Changed
+- `adr-release-authorization/1` (including mutual consent signed with certificates) is no longer accepted for new releases.
+
 ## [0.1.0-preview.1] - 2026-12-12
 
 Republished to validate npm Trusted Publishing (no code changes since 0.1.0-preview). Package READMEs and

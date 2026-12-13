@@ -11,7 +11,7 @@ lede: ADR Ledger receives or keeps only the data listed below; anything else is 
 
 ## What ADR Ledger gets, and what it doesn't {#never}
 
-1. **Record originals: only as ciphertext.** Conversations, arguments, amounts, counterparties and the user's own words are encrypted on your side and handed to ADR Ledger together with the fingerprint (see [Escrow of originals](escrow.md)); the plaintext stays only in your local original store. The ciphertext stays closed in the normal course and is opened only on a court order, an arbitration award or both sides' consent, under a procedure that is publicly logged first. During the transition period ADR Ledger holds both keys and could technically open it, which is why every opening must leave a public entry. Enterprise customers with a written fingerprints-only agreement send no ciphertext.
+1. **Record originals: only as ciphertext.** Conversations, arguments, amounts, counterparties and the user's own words are encrypted on your side and handed to ADR Ledger together with the fingerprint (see [Escrow of originals](escrow.md)); the plaintext stays only in your local original store. The ciphertext stays closed in the normal course and is opened only with the consent of the side holding the originals, or on a court order or arbitral award, under a procedure that is publicly logged first. During the transition period ADR Ledger holds both keys and could technically open it, which is why every opening must leave a public entry. Enterprise customers with a written fingerprints-only agreement send no ciphertext.
 2. **Each record's master secret m and salt: never in plain form.** The plaintext submission fields have no such fields, and any key containing `salt` or `secret` in a submission is rejected; m exists only inside the encrypted original and reaches only the requester when a copy is opened.
 3. **Legacy escrow private keys** (retired in v0.1.12): the SDK encrypted on your side, and the private key stays with the business.
 
@@ -47,7 +47,7 @@ None of these contain any original content or personal data.
 
 | Data | Content | Why | Retention | Plaintext? | Personal data? |
 |---|---|---|---|---|---|
-| Encrypted original | The full record (including the user's own words) and its m, encrypted on your side and padded to a fixed size | To supply the original in a dispute on a court order, an arbitration award or both sides' consent | At least five years as agreed; keys destroyed afterwards | No | Yes. Encryption isn't anonymization; ADR Ledger keeps it as a processor |
+| Encrypted original | The full record (including the user's own words) and its m, encrypted on your side and padded to a fixed size | To supply the original in a dispute with the consent of the side holding the originals, or on a court order or arbitral award | At least five years as agreed; keys destroyed afterwards | No | Yes. Encryption isn't anonymization; ADR Ledger keeps it as a processor |
 | Key wraps | The content key, locked once for you and once (two layers) for opening | Your own retrieval; opening under the procedure | Same | No | Same |
 | Public opening log | Record fingerprints, a hash of the authorization, its type, approver codes and number, time | So every opening leaves a public, permanent trace | Permanent, public | Yes | No content, customer codes or case numbers |
 

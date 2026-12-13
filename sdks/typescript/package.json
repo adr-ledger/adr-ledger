@@ -1,6 +1,6 @@
 {
   "name": "@adr-ledger/sdk",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0-preview.2",
   "description": "ADR Ledger TypeScript SDK: record intent/result/config/heartbeat, local original store, fail-closed/open, receipt verification",
   "keywords": [
     "adr-ledger",
@@ -48,7 +48,7 @@
     "gen-cross-lang": "tsx scripts/gen-cross-lang.ts"
   },
   "dependencies": {
-    "@adr-ledger/core": "0.1.0-preview.1",
+    "@adr-ledger/core": "0.1.0-preview.2",
     "@noble/hashes": "^2.0.0"
   },
   "devDependencies": {

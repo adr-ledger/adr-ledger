@@ -1,7 +1,7 @@
 ---
 title: Escrow of originals
 nav: Escrow of originals
-description: "Each record's original is encrypted inside your systems and handed to ADR Ledger together with its fingerprint; it is opened only on a court order, an arbitration award or both sides' consent, and every opening is publicly logged first. SDK custody settings, retrieving your own copy, the opening procedure, the transition period and retention."
+description: "Each record's original is encrypted inside your systems and handed to ADR Ledger together with its fingerprint; it is opened only with the consent of the side holding the originals, or on a court order or arbitral award, and every opening is publicly logged first. SDK custody settings, retrieving your own copy, the opening procedure, the transition period and retention."
 group: integrate
 order: 80
 lede: When a record is sent, the SDK encrypts the original into a sealed package and sends it in the same request as the fingerprint. ADR Ledger stores it and, in the normal course, neither can nor does open it. This page covers the settings, how to retrieve your own copy, and when a copy can be opened.
@@ -11,7 +11,7 @@ lede: When a record is sent, the SDK encrypts the original into a sealed package
 
 ## Why the original is escrowed {#why}
 
-After an incident the originals are normally handed over by whoever installed the SDK (for example the AI vendor) under the parties' contract, with a deadline written into it (fourteen days in the three-party agreement). The escrowed copy is the fallback: if the originals aren't handed over, or the two sides dispute what was handed over, ADR Ledger can be asked to open its copy on a court order, an arbitration award or both sides' consent.
+After an incident the originals are normally handed over by whoever installed the SDK (for example the AI vendor) under the parties' contract, with a deadline written into it (fourteen days in the three-party agreement). The escrowed copy is the fallback: if the originals aren't handed over, or the two sides dispute what was handed over, ADR Ledger can be asked to open its copy (see [When a copy can be opened](#release)).
 
 Every plan sends the encrypted copy, including the free plan; only an Enterprise plan can agree in writing to keep fingerprints only (see [Fingerprints only](#hash-only)).
 
@@ -59,19 +59,28 @@ The verifier recomputes the fingerprint and checks it against the receipt and pr
 
 ## When a copy can be opened {#release}
 
-Only three cases: **a court order, an arbitration award, or both sides' consent**. Court and arbitration documents must be notarized; consent must be signed by both sides with certificates from a licensed certification authority, or notarized. The procedure:
+Only two cases, and neither uses digital certificates or notarization:
 
-1. ADR Ledger verifies the authorizing document and checks that every record is escrowed and its keys are not destroyed;
+| Case | Who asks | Who decides, and how it is confirmed |
+|---|---|---|
+| **The AI vendor agrees** | The consumer in the records, the other side of the transaction, or their representative, on the site page [Request the originals](/en/request-originals/) (one-time e-mail sign-in; a one-time key made in their own browser) | The side holding the originals (the owner of the escrow account, usually the AI vendor) decides in its console under "Requests to open originals": agree to all, agree to some, decline, or hand over the originals itself. Agreeing takes two confirmations: a two-step code on the spot, then "Confirm" on the console page reached from a confirmation e-mail sent to that person. **No answer within 14 days counts as declining** (one 7-day extension). ADR Ledger does not judge whether the requester is a party |
+| **Court order or arbitral award** | The court or tribunal writes to ADR Ledger (official letter, ruling, arbitral award), or a party presents the original | An ADR Ledger approver checks the paper by hand — calling the court registry only on numbers published by the Judicial Yuan, looking the ruling up in the Judicial Yuan database, or checking with the arbitration institution — then registers the check and signs it with the approver key |
+
+Handing the originals over yourself is always quickest: whoever installed the SDK can retrieve them with its own key at any time (see [retrieving your own copy](#owner)) and choose "hand over ourselves" on the request page — no ADR opening, no fee, no public opening entry.
+
+How ADR Ledger opens a copy:
+
+1. one of the authorizations above is in place (the vendor's consent, or the approver's check of a court or arbitral document), and every record is escrowed with its keys not destroyed;
 2. an approver approves (one during the transition period; two later);
 3. the opening is written to the [public opening log](#log) **first**;
 4. the outer and inner layers each check that entry before decrypting; the content is immediately re-encrypted to a one-time public key supplied by the requester, and ADR Ledger keeps no opened content;
-5. your access log records the time of the opening, and later certificates state "released under authorization" and the number of approvers.
+5. your custody log records the request, the consent (or the letter) and the opening, and later certificates state "released under authorization" and the number of approvers. A court letter that asks for confidentiality is not notified or written to your custody log, but the public opening log is still written.
 
-The requester opens the release package in the verifier with its one-time private key and recomputes the fingerprints. An opening is quoted per case, the same as an evidence certificate (NT$ 15,000–30,000), and paid by the requesting side.
+The requester opens the release package in the verifier with its one-time private key and recomputes the fingerprints. An opening by ADR Ledger is quoted per case, the same as an evidence certificate (NT$ 15,000–30,000), and paid by the requesting side; handing over by the vendor itself is free.
 
 ## Public opening log {#log}
 
-`GET /v1/public/escrow-releases` (no sign-in) and the public mirror file `regions/<region>/escrow-releases.json`. Each entry holds only record fingerprints, a hash of the authorizing document, the type of authorization (court, arbitration, mutual consent), approver codes and their number, and the time; no content, customer codes or case numbers. Entries written during the single-approver period carry `approvals_required: 1` and the disclosure date `single_approver_disclosed: "2026-12-13"`. The layer key fingerprints, the KMS keys protecting them and the current opening rules are at `GET /v1/public/escrow-layer-keys` (`policy`) and on the [key fingerprints page](https://adrledger.com/en/keys/).
+`GET /v1/public/escrow-releases` (no sign-in) and the public mirror file `regions/<region>/escrow-releases.json`. Each entry holds only record fingerprints, a hash of the authorizing document, the type of authorization (`owner_consent` the AI vendor agreed, `court_letter`, `arbitral_letter`), the source document fingerprint (for courts and tribunals the fingerprint of the scanned paper, which anyone holding the paper can recompute), approver codes and their number, and the time; no content, customer codes or case numbers, and nothing about the requester's e-mail or reason. The older types (court, arbitration, mutual consent) appear only in entries written before 13 December 2026. Entries written during the single-approver period carry `approvals_required: 1` and the disclosure date `single_approver_disclosed: "2026-12-13"`. The layer key fingerprints, the KMS keys protecting them and the current opening rules are at `GET /v1/public/escrow-layer-keys` (`policy`) and on the [key fingerprints page](https://adrledger.com/en/keys/).
 
 ## Retention {#retention}
 

@@ -2,7 +2,7 @@
 
 import { computeRecordHash, deriveSalt, fromB64url, fromHex, MIN_SALT_BYTES, SPEC_ID } from './core.js';
 
-export type InputKind = 'bundle' | 'original' | 'record' | 'certificate' | 'mirror' | 'escrow' | 'unknown';
+export type InputKind = 'bundle' | 'original' | 'record' | 'certificate' | 'mirror' | 'escrow' | 'authorization' | 'unknown';
 
 export interface NamedJson {
   name: string;
@@ -19,6 +19,8 @@ export function classify(json: unknown): InputKind {
   if (json.type === 'original') return 'original';
   if (isObj(json.payload) && json.payload.type === 'certificate' && 'signature' in json) return 'certificate';
   if (json.format === 'adrl-mirror/1') return 'mirror';
+  // v0.1.15：釋出授權書（/1 舊格式、/2）——只檢視、不屬證據鏈驗證（authorization.ts）
+  if (isObj(json.document) && typeof json.document.format === 'string' && json.document.format.startsWith('adr-release-authorization/')) return 'authorization';
   if (json.type === 'escrow' && 'ct' in json) return 'escrow';
   // v0.1.10：釋出包、託管取回回應（{envelope:{type:"escrow",…}}）同屬託管輸入，須以私鑰解密
   if (json.type === 'escrow_release_package') return 'escrow';

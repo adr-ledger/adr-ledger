@@ -174,3 +174,5 @@ V-only 部署者（無後台角色）不得申請；其受通知、取得證明�
 HTML／PDF 於「所列紀錄」該筆標示同一固定文字；`wraps_destroyed` 另列銷毀日與備份屆期日，屆期前註明「前不宣告完成」。證明書簽章網域與驗證規則不變。
 
 **v0.1.13 增補（06-escrow §7.14）**：`released` 之 `releases[]` 每項另帶 `approver_count`（該次實際核准人數）與 `approvals_required`（寫入公開釋出鏈當時之最低核准數；v0.1.13 以前之釋出固定為兩人規則，呈現為 2）。HTML／PDF 於該筆另列「（釋出時間 釋出，N 人核准）」；N＝1 者加註「過渡期單人核准」。證明書簽章網域與驗證規則不變。
+
+**v0.1.15 增補（06-escrow §7.15、§7.16）**：`releases[].trigger`（開啟依據）取值為 `owner_consent`（AI 廠商同意）、`insurer_claim`（保險理賠）、`court_letter`（法院命令）、`arbitral_letter`（仲裁判斷）；`court`／`arbitration`／`mutual_consent` 只出現在 v0.1.13 以前之釋出（標「舊格式」）。HTML／PDF 於該筆之釋出說明改為「（釋出時間 依〈開啟依據〉釋出，N 人核准）」，固定中文見 `RELEASE_TRIGGER_LABELS_ZH`（`certificate/render.ts`）；對應法律聲明 ¶4.6。證明書簽章網域與驗證規則不變。

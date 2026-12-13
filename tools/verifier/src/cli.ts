@@ -10,11 +10,13 @@ import { parseJsonStrict } from './strict-json.js';
 import { escrowChecks, formatEscrowText, openEscrowInputs, parseEscrowKey, type EscrowOpenOutcome } from './escrow.js';
 import type { NamedJson } from './inputs.js';
 import { EXIT_CODE, verifyFiles, type CaseReport } from './verify.js';
+import { authorizationFailed, formatAuthorizationText, inspectAuthorization, isAuthorization } from './authorization.js';
 
 const USAGE = `用法：adr-verify [選項] <檔案…>
 
   檔案可為證明包（type=proof_bundle）、原文包（type=original，含完整紀錄與鹽）、
-  完整紀錄 JSON 或存證證明書（certificate）；可一次給多筆（例：config／intent／result 三段），
+  完整紀錄 JSON、存證證明書（certificate）或釋出授權書（adr-release-authorization/1、/2：
+  顯示開啟依據與來源文件指紋；一併給證明包即驗 ADR 簽章）；可一次給多筆（例：config／intent／result 三段），
   自動配對並驗串接。任何 JSON 檔含重複鍵即視為格式錯誤（無法驗證）。
 
 第一步：比對 ADR Ledger 金鑰指紋。ADR Ledger 簽章所用金鑰須在驗證器內建清單，或以 --trust-key 指定
@@ -179,6 +181,15 @@ async function main(argv: string[]): Promise<number> {
       return 64;
     }
   }
+  // v0.1.15：釋出授權書只檢視（開啟依據、來源文件指紋、ADR 簽章），不進證據鏈驗證
+  const authFiles = files.filter((f) => isAuthorization(f.json));
+  const auths = authFiles.map((f) => inspectAuthorization(f, files, { trustedKeyFingerprints: v['trust-key'] }));
+  for (let i = files.length - 1; i >= 0; i--) if (isAuthorization(files[i]!.json)) files.splice(i, 1);
+  if (auths.length && !files.length && !escrow) {
+    if (v.json) process.stdout.write(JSON.stringify({ authorizations: auths }, null, 2) + '\n');
+    else process.stdout.write(formatAuthorizationText(auths).replace(/^\n/, '') + '\n');
+    return auths.some(authorizationFailed) ? EXIT_CODE.inconsistent : auths.every((a) => a.signature.status === 'pass') ? EXIT_CODE.consistent : EXIT_CODE.unverifiable;
+  }
   const secret = v.salt !== undefined ? { salt: v.salt } : v.m !== undefined ? { m: v.m } : undefined;
   const report: CaseReport = await verifyFiles(
     { files, ...(secret ? { secret } : {}) },
@@ -200,8 +211,9 @@ async function main(argv: string[]): Promise<number> {
     record_hash: o.record_hash,
     checks: escrowChecks(o, files),
   }));
-  if (v.json) process.stdout.write(JSON.stringify(escrowReport ? { ...report, escrow: escrowReport } : report, null, 2) + '\n');
-  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + (escrow ? formatEscrowText(escrow, files) : '') + '\n');
+  if (v.json) process.stdout.write(JSON.stringify({ ...report, ...(escrowReport ? { escrow: escrowReport } : {}), ...(auths.length ? { authorizations: auths } : {}) }, null, 2) + '\n');
+  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + (escrow ? formatEscrowText(escrow, files) : '') + (auths.length ? formatAuthorizationText(auths) : '') + '\n');
+  if (auths.some(authorizationFailed)) return EXIT_CODE.inconsistent;
   // 託管承諾不符＝不一致（同主流程：任何 ✗ 即不一致）
   if (escrowReport?.some((x) => x.checks.some((c) => c.status === 'fail'))) return EXIT_CODE.inconsistent;
   return EXIT_CODE[report.verdict];

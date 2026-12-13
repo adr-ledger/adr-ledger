@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ADR Ledger core evidence service
-  version: 0.1.13
+  version: 0.1.15
   description: |
     Spec v0.1.1 = v0.1 (frozen 2026-12-08) + additive addenda (see docs/spec/README.md 變更紀錄). Intake, append-only Merkle log (RFC 6962), signed receipts,
     STH, inclusion/consistency proofs. Record schemas live in ./schemas (generated from code).
@@ -32,6 +32,16 @@ info:
     (GET /v1/escrow*, key list and revocation) keep serving what was stored before. ADDED: GET /v1/dispute-holds (read-only
     hold check before an SDK deletes local originals); data-subject requests are executed in parts when some records are
     held (status partially_executed, parts[]), refusal code other_parties_interest (spec 06-escrow §7.13).
+    v0.1.14 (2026-12-13): release authorization /2 (paper letters checked by an approver; AI vendor consent), /1 retired (§7.15).
+    v0.1.15 (2026-12-13) ADDED insurance claims (spec 06-escrow §7.16): /v1/account/orgs/{org_id}/insurer/*, /v1/account/insurer-links/*,
+    /v1/account/orgs/{org_id}/insurer-links*, /v1/account/orgs/{org_id}/insurer-claims*, /v1/admin/insurers, /v1/admin/insurer-claims*
+    (console only in this phase; no insurer API). GET /v1/account/orgs/{org_id}/original-requests/{id} gains pii_purged_at; the
+    original-request sweep also returns requester_data_purged / sign_in_records_deleted (§7.15.7). Existing paths do not change.
+    v0.1.15 revision note (2026-12-13, §7.16.8): ending an insurer link no longer narrows claims (the whole policy period stays
+    claimable); included claims count per contract year (POST /v1/admin/insurers requires contract_start; ADDED
+    POST /v1/admin/insurers/{org_id}/contract-start; 409 contract_start_missing); ADDED CSV audit exports
+    GET /v1/account/orgs/{org_id}/insurer/claims/export and GET /v1/account/orgs/{org_id}/insurer-claims/export; the insurer-claim
+    sweep also sends the monthly report (monthly_reports).
 servers:
   - url: http://localhost:8787
 security:
@@ -42,6 +52,7 @@ components:
     adminToken: { type: http, scheme: bearer, description: Operator token for /v1/admin (dev only; production uses tenant console with MFA). }
     consoleToken: { type: http, scheme: bearer, description: 'Party console token (adrl_c_…), issued per vendor/deployer party by /v1/admin/parties (spec 05). Production adds SSO/MFA.' }
     sessionCookie: { type: apiKey, in: cookie, name: adrl_session, description: 'self-service browser session (HttpOnly). State-changing requests must also send the header X-ADRL-CSRF: 1.' }
+    requesterSession: { type: http, scheme: bearer, description: 'v0.1.14 requester session (adrl_rs_…, 2 hours) from a one-time e-mail sign-in link; for people without an ADR Ledger account who ask to open originals.' }
   schemas:
     Hex64: { type: string, pattern: '^[0-9a-f]{64}$' }
     ATime: { type: string, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$' }

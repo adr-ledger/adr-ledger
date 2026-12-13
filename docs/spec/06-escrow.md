@@ -180,6 +180,8 @@ HPKE（RFC 9180）base mode、single-shot：
 
 ### 7.5 釋出授權書 `adr-release-authorization/1`
 
+> **v0.1.14 起整版停收（§7.15）**：三種觸發（含 `mutual_consent`）一律改走第 2 版；`POST /v1/admin/escrow/releases` 收到 `/1` 即 422 `authorization_format_retired`，不寫任何資料。本節定義保留，供讀取與驗證 v0.1.13 以前之授權書；`PinnedRootAuthorizationVerifier` 原始碼保留、服務不再使用，`ADRL_ESCROW_AUTH_ROOTS_FILE` 不再讀取。
+
 ```json
 { "document": { "format": "adr-release-authorization/1", "trigger": "court | arbitration | mutual_consent", "region": "tw",
                 "case_ref": "…（不公開）", "source_document_sha256": "<裁定／判斷／同意書之雜湊>",
@@ -232,7 +234,7 @@ HPKE（RFC 9180）base mode、single-shot：
 | `ADRL_ESCROW_CUSTODY=off｜required` | 預設 `off`（有送託管照收，不強制）。`required` = 缺一拒收 |
 | `ADRL_ESCROW_DISCLOSURE_PUBLISHED=YYYY-MM-DD` | 官網／條款已改為過渡期說法之日期；正式模式 `required` 缺此值拒啟 |
 | `ADRL_ESCROW_BACKUP_RETENTION_DAYS` | 預設 35 |
-| `ADRL_ESCROW_AUTH_ROOTS_FILE` | 授權書釘選根憑證（PEM bundle） |
+| `ADRL_ESCROW_AUTH_ROOTS_FILE` | （v0.1.13 以前）授權書釘選根憑證；**v0.1.14 起不再讀取**，設不設皆可（§7.15） |
 | `ADRL_ESCROW_RELEASE_MIN_APPROVERS`、`ADRL_ESCROW_SINGLE_APPROVER_DISCLOSED`、`ADRL_ESCROW_CUSTODIAN_MODE` | v0.1.13，見 §7.14 |
 | 部署清單 `escrow_custody{mode, disclosure_published_at, custodian_project_id}` | `infra:preflight`：`mode=required` 而 `disclosure_published_at` 未設 → `escrow_disclosure` 失敗；`custodian_project_id` 須填且不得等於 `gcp.project_id` |
 | 部署清單（v0.1.13 增）`custodian_mode`、`operator_seal_kms_key`、`custodian_seal_kms_key`、`release_min_approvers`、`single_approver_disclosed_at` | `release_min_approvers=1` 而 `single_approver_disclosed_at` 未設 → `escrow_single_approver` 失敗；`custodian_mode=adr_managed_kms` 時改查兩把封存金鑰皆填、不同、在資料落地區域（不要求獨立專案）；未填 `custodian_mode` 視為 `pam_project`（上列規則照舊） |
@@ -451,3 +453,148 @@ v0.1.13 以前之事件沒有上述欄位，當時規則固定為兩人核准，
 | `GET /v1/public/escrow-layer-keys` | 另回 `policy`；`keys[]` 另帶 `seal_kms_key` |
 | `…/approvals` 回應 | `required` 為現行設定值（不再固定 2） |
 | 設定 | `ADRL_ESCROW_RELEASE_MIN_APPROVERS`、`ADRL_ESCROW_SINGLE_APPROVER_DISCLOSED`、`ADRL_ESCROW_CUSTODIAN_MODE` |
+
+### 7.15 授權書第 2 版 `adr-release-authorization/2`：法院、仲裁紙本發函之人工核對；AI 廠商同意（v0.1.14 增補，2026-12-13）
+
+> 依據：使用者 2026-12-13 定案「誰能拿到原文」表與補充（「法院命令、仲裁判斷也沒有憑證，他們都用發函的」）、§2、§5、§6；待決事項採傾向（情境 1 提出者以 Email 一次性登入連結＋聲明、身分由 AI 廠商判斷；法院、仲裁公開紀錄只存掃描檔指紋、不載案號）。本節為**純增補**：`adr-escrow/3` 信封、包裝、票（`ReleaseTicket`）、核准簽章、「先寫公開釋出鏈才能解」、紀錄、收據、STH、證明包、證明書簽章網域皆不變；schema 檔與跨語言向量不變（授權書不在向量內）。**收件規則收緊**：`/1` 停收（§7.5）。保險理賠（`insurer_claim`）格式保留、尚未開放（一律 422）。
+
+#### 7.15.1 格式
+
+```json
+{ "document": { "format": "adr-release-authorization/2",
+                "trigger": "court_letter | arbitral_letter | owner_consent | insurer_claim（保留）", "region": "tw",
+                "source_document_sha256": "<法院、仲裁：紙本掃描檔 SHA-256；AI 廠商同意：同意事件之 event_hash>",
+                "records": [{ "tenant_id": "tn_…", "record_hash": "<hex64>" }],
+                "requester_public_key": "<base64url X25519 一次性公鑰>", "issued_at": "…" },
+  "attestation": { "kind": "adr-approver-verified/1 | adr-account/1", "…": "依 kind", "signature": "<ADR 日誌金鑰 Ed25519>" } }
+```
+
+| 項目 | 規則 |
+|---|---|
+| ADR 簽章 | `attestation.signature`＝ADR 日誌金鑰（與收據、保管事件同一把）對 `signing_input("release_attestation", {document, attestation 去 signature})`；驗證端以自己釘選之 ADR Ledger 公鑰驗 |
+| `records` | 1–50、不重複、`region` 必等於服務區（同 `/1`） |
+| 不載案號 | `/1` 之 `case_ref` 刪除；案號、發文字號只存營運者資料庫。`authorization_sha256`＝SHA-256(JCS(整份))，公開事件只記此雜湊 |
+| `insurer_claim` | v0.1.14：格式保留，一律 422 `authorization_invalid`（`document.trigger_not_available`）。**v0.1.15 起開放**（§7.16，`attestation.kind = adr-insurer/1`） |
+| 驗證器 | `ReleaseAuthorizationVerifierV2`（介面 `AuthorizationVerifier` 不變，回傳可為 Promise）：查詢介面 `V2Trust`（ADR Ledger 公鑰、已登記核准人、來函登記、租戶保管事件、租戶日誌）——日後外部保管方以包含證明＋`custody_head` 錨定回答同一介面，不需連 ADR 資料庫 |
+
+#### 7.15.2 法院命令、仲裁判斷：紙本發函（`court_letter`／`arbitral_letter`；`attestation.kind = adr-approver-verified/1`）
+
+法院、仲裁庭不用電子憑證，以紙本（公函、裁定正本、仲裁判斷書）送達 ADR Ledger，或由當事人提出正本。不需公證人認證、不設憑證信任名單。
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 1 登記來函 | 營運者 | `POST /v1/admin/escrow/letters`：`kind`、發文機關、文書種類（`official_letter / ruling / judgment / arbitral_award / enforcement_order`）、發文字號（選填）、案號、發文日、`scan_sha256`（掃描檔 SHA-256；掃描檔本身不上傳、存營運者加密儲存）、選填範圍說明（法院以期間描述時之轉換說明）、`records`、申請人一次性公鑰、收件人（`court`／`party`）、`confidential`（保密件須另附 `confidentiality_basis_sha256`＝函內命保密字句之雜湊）。記錄須有託管、包裝未銷毀。非保密件於各租戶保管鏈寫 `release_letter_received {letter_id, kind, issuing_body_kind, record_hashes, scan_sha256}`（不含案號、發文字號、發文機關） |
+| 2 人工核對 | 核准人 | 至少一種查證方式（`method_codes`）：`phone_court_registry`（向發文法院書記處電話查證；**只打司法院官網公布之電話，不打文書上印的號碼**）、`judicial_yuan_lookup`（司法院裁判書查詢）、`arbitration_institute_lookup`（向仲裁機構查證）、`original_document_inspected`（核對正本院章、股別、發文字號格式）、`foreign_authentication_checked`（外國文書之認證章戳）。查證紀錄（對象、時間、職稱、要點）留在營運者手上，只登記其 SHA-256（`verification_note_sha256`） |
+| 3 登記已核對 | 核准人 | 以自己已登記之 Ed25519 核准鑰簽 `signing_input("escrow_letter_check", {letter_id, trigger, region, issuing_body_kind, scan_sha256, records（依 record_hash 排序）, requester_key_id, method_codes（排序、去重）, verification_note_sha256, verified_at})`（CLI `escrow-custody.ts letter-check`）→ `POST /v1/admin/escrow/letters/{id}/check`。服務驗簽、以 ADR 日誌金鑰簽出 `/2`、建立釋出（§7.6 步驟 1）；非保密件各租戶鏈另寫 `release_letter_checked {letter_id, release_id, approver_id, method_codes, verification_note_sha256}`。每封來函只能核對一次（409） |
+| 4 之後 | — | 照 §7.6 步驟 2–6：核准人簽 `core`（含 `release_id`，與步驟 3 之核對簽章是兩個簽章）→ 寫公開釋出鏈 → 兩層各自驗票解密 → 只加密給申請人一次性公鑰 |
+
+`adr-approver-verified/1` 欄位：`letter_id`、`scan_sha256`（必等於 `source_document_sha256`）、`issuing_body_kind`（`court`／`arbitral_tribunal`，須與觸發類型一致）、`verifications[]`（每筆 `{verifier: "adr_approver", approver_id, verified_at, method_codes, verification_note_sha256, signature}`）。驗證：ADR 簽章；來函登記存在且種類、指紋、區域、紀錄、申請人公鑰與文件相同；每筆核對簽章以已登記核准人公鑰驗過；不同核准人數 ≥ 設定（過渡期 1；外部保管方階段 ≥ 2，含保管方指定之審核人另行核對，格式只在 `verifications[]` 多一筆）。
+
+#### 7.15.3 保密件
+
+法院或機關要求保密者（登記時 `confidential: true`）：來函登記、核對、建立釋出、執行釋出**都不寫租戶保管鏈**（`release_letter_received`、`release_letter_checked`、`escrow_release_requested`、`escrow_released` 皆不寫）；公開釋出鏈照寫，且仍須先寫才能解。釋出之來源與保密旗標記於 `escrow.release_sources`。年度獨立性聲明公布保密件件數（營運規則，非程式）。
+
+#### 7.15.4 公開釋出鏈
+
+`escrow_release_logged` 之 `core.trigger` 取值擴為 `court_letter / arbitral_letter / owner_consent`（舊值 `court / arbitration / mutual_consent` 只出現在 v0.1.13 以前之事件）；`/2` 釋出之事件本文另帶 `source_document_sha256`（法院、仲裁：掃描檔指紋，持有紙本者可自行重算比對；AI 廠商同意：同意事件之雜湊）。**不載**：案號、發文字號、發文機關、租戶代碼、申請人電子郵件、申請編號、理由。
+
+#### 7.15.5 錯誤碼與資料表（新增）
+
+| 項目 | 變更 |
+|---|---|
+| `POST /v1/admin/escrow/releases` | `/1` → 422 `authorization_format_retired`；`/2` 驗不過 → 422 `authorization_invalid`（`problems[]`）；同一來函／請求已建立釋出 → 409；不再有 501 `not_configured`（不需根憑證） |
+| `POST /v1/admin/escrow/letters`、`GET …/letters/{id}`、`POST …/letters/{id}/check` | 新增（營運者） |
+| 開啟請求端點（§7.15.6） | 申請人 `/v1/public/original-requests*`；AI 廠商 `/v1/account/step-up`、`/v1/account/orgs/{org_id}/original-requests*`、`/v1/account/original-requests/{id}/confirm*`；營運者 `/v1/admin/original-requests*` |
+| 租戶保管事件（§7.15.6） | `release_request_opened`／`_extended`／`_refused`／`_expired`／`_withdrawn`、`release_consent_given`／`release_consent_withdrawn`、`originals_delivered_by_owner` |
+| 租戶保管事件 | `release_letter_received`、`release_letter_checked` |
+| 資料表（migration 110，只增） | `escrow.release_letters`、`escrow.release_letter_checks`、`escrow.release_sources`；`escrow.releases.trigger` 之 CHECK 放寬 |
+
+#### 7.15.6 AI 廠商同意（`owner_consent`；`attestation.kind = adr-account/1`）
+
+紀錄所涉之消費者、交易相對人或其代理人（多半沒有 ADR 帳號）經官網申請頁 `/request-originals/` 請求；持有原文之租戶擁有者組織（通常為 AI 廠商）於後台決定。**申請人身分由 AI 廠商判斷**，ADR Ledger 只保證電子郵件收得到信、結果只加密給申請人之一次性公鑰。
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 1 登入 | 申請人 | `POST /v1/public/original-requests/sign-in {email}` → 一次性登入連結寄到該信箱（`<ADRL_REQUEST_PAGE_URL>#t=…`，15 分鐘、單次；每信箱每日 5 次）→ `…/session {token}` 換得 2 小時工作階段（Bearer） |
+| 2 一次性金鑰 | 申請人瀏覽器 | 本機產生 X25519 金鑰對；私鑰強制下載成檔（驗證器可直接使用之格式），只送公鑰 |
+| 3 提出 | 申請人 | `POST /v1/public/original-requests {record_hashes[1..50], requester_role: consumer / counterparty / representative, reason ≤ 2000, requester_public_key, declaration_accepted: true}`。紀錄須皆有託管、包裝未銷毀、屬同一租戶（否則 404／400，只回筆數，不說哪一筆、哪個客戶）；已在另一件未結案請求中 → 409。租戶保管鏈 `release_request_opened {request_id, record_hashes, requester_role, requester_key_id, reason_sha256, deadline}`（**不含**電子郵件、理由全文）；通知租戶擁有者組織之擁有者與管理者（信中不附同意連結、不含申請人資料） |
+| 4 期限 | — | 自提出日起算 14 日，到期日 24:00（台北）；AI 廠商得延長 7 日一次（`release_request_extended`）。**期限屆滿未回覆＝不同意**：狀態 `expired`，租戶鏈 `release_request_expired`，通知申請人得改依法院、仲裁途徑 |
+| 5 後台 | AI 廠商擁有者／管理者（唯讀成員只看） | 看申請人電子郵件（只在此處）、自述身分、一次性金鑰指紋、理由、每筆之明文欄位；可同意全部、部分同意（逐筆）、擴大（加入同一租戶之其他紀錄，合計 ≤ 50）、拒絕（`not_our_customer / not_the_party / dispute_pending / other`＋給申請人之說明 ≤ 500；`release_request_refused`）、**由本公司自行交付**（`originals_delivered_by_owner`，選填交付物 SHA-256；不經兩層金鑰、不寫公開釋出鏈、不收費） |
+| 6 第一道門 | 按同意之人 | `POST /v1/account/step-up {code}`：不論公司有無要求，一律當場驗證二階段驗證碼或備用碼，得 5 分鐘、綁本人與本工作階段之權杖（未啟用二階段驗證 → 409 `mfa_not_enabled`；錯誤 15 分鐘 5 次）。`…/consent {record_hashes, step_up_token}` → 狀態 `consent_pending_email`，**尚未生效** |
+| 7 第二道門 | 同一人 | 確認信只寄按同意之本人（24 小時、單次、綁該使用者與該次再驗證；連結只指向後台同一網域，並列出申請人金鑰指紋）；本人登入後於後台頁面按「確認開啟」：`POST /v1/account/original-requests/{id}/confirm {token}`，`Origin` 必須是後台網域（否則 403 `origin_mismatch`）；他人帳號 403；重放 409 `token_used`；逾期 410；被較新之同意取代 400 `token_invalid`。每件至多按同意 3 次 |
+| 8 生效 | 系統 | 同一交易：租戶保管鏈 `release_consent_given {request_id, record_hashes, requester_key_id, consenting_user_hash, mfa_verified: true, email_confirmed: true, mode}`，並以 ADR 日誌金鑰簽出 `/2`：`document.trigger = owner_consent`、`source_document_sha256`＝該事件之 `event_hash`；`attestation {kind: adr-account/1, request_id, tenant_id, consenting_user_hash, mfa_verified_at, email_confirmed_at, consent_event {log_id, seq, event_hash}, signature}`。通知申請人；安全通知寄公司全部擁有者與管理者（每次同意、撤回、拒絕、逾期、自行交付皆寄） |
+| 9 開啟 | 營運者 | 報價付款後 `POST /v1/admin/original-requests/{id}/release {payment_ref?}` 建立釋出 → 照 §7.6 核准、寫公開釋出鏈、兩層解密。釋出包（已只封給申請人一次性公鑰）存 90 日，申請人以工作階段 `GET …/{id}/package` 下載；釋出執行程序（CLI）同樣寫入 |
+| 撤回 | AI 廠商 | `…/withdraw-consent {step_up_token}`：寫入公開釋出鏈之前皆可（`release_consent_withdrawn`）；之後 409 `not_withdrawable`。撤回後已建立之釋出不能寫入公開釋出鏈（409）；申請人亦可撤回未進入開啟程序之請求（`release_request_withdrawn`） |
+
+`adr-account/1` 之驗證：ADR 簽章；`consent_event` 在該租戶之保管鏈、雜湊與 ADR Ledger 簽章正確、`event_type = release_consent_given`、`request_id`／`consenting_user_hash` 相同、`mfa_verified`／`email_confirmed` 皆為 true、紀錄集合與申請人金鑰代號與文件相同、事件時間不晚於 `issued_at`；且該同意**仍為該請求現行有效之同意**（未撤回、請求未結案）——否則 `attestation.consent_not_in_force`。公開釋出鏈之事件不含申請人電子郵件、理由、申請編號、租戶代碼。
+
+設定：`ADRL_REQUEST_PAGE_URL`（官網申請頁；預設 `<ADRL_PUBLIC_BASE_URL>/request-originals/`）、`ADRL_REQUEST_PAGE_ORIGINS`（官網與服務不同網域時允許呼叫 `/v1/public/original-requests*` 之來源，CORS；正式須 https）、`ADRL_ORIGINAL_REQUEST_SWEEP_MS`（逾期、可下載通知、釋出包刪除之排程，預設 15 分鐘；營運者亦可 `POST /v1/admin/original-requests/sweep`）。資料表（migration 120，只增）：`accounts.requester_links`、`requester_sessions`、`original_requests`、`original_request_events`（請求與事件只增、不可改刪）、`step_ups`、`original_request_confirmations`、`original_request_packages`。
+
+#### 7.15.7 申請人個資之清除（v0.1.15 增補，2026-12-13）
+
+隱私權政策第 5 條：原文開啟請求資料保存至「請求結案後一年」。結案＝拒絕、逾期（未回覆）、申請人撤回、AI 廠商自行交付、已開啟交付（以 `original_request_events` 中最後一筆該類事件之時間為準）。結案滿 **365 日**（含）時，排程（`sweep`，同 §7.15.6 之背景工作）把 `accounts.original_requests` 之 `requester_email`、`reason` 改為 NULL 並記 `pii_purged_at_text`；`requester_email_sha256` 與保管鏈 `release_request_opened.reason_sha256` 保留供稽核。該表其他欄位仍不可改、整列不可刪（觸發程序只允許這一種清除）。過期滿 365 日之一次性登入連結與工作階段（只含電子郵件與雜湊）一併刪除。清除後：後台詳情之 `requester.email`、`reason` 為 null 並帶 `pii_purged_at`；申請人以同一信箱登入仍可依雜湊看到自己的請求狀態。migration 140。
+
+### 7.16 保險理賠開啟原文（`insurer_claim`；`attestation.kind = adr-insurer/1`）（v0.1.15 增補，2026-12-13）
+
+> 依據：服務條款 v0.4 第 15 條之 3、三方契約第 12 條之 1、CPS 6.6 第 5 項；保單特約條款範本、保險公司委託保管契約範本；（B-1／B-2）。使用者 2026-12-13 拍板：範圍異議期 5 個營業日；保險公司年費含一定件數、超過按件（系統只記件數與付款參考，人工收款）；**第一期不開保險公司 API，只有後台**；公開開啟紀錄標示 `insurer_claim`。本節為**純增補**：信封、包裝、票、核准簽章、「先寫公開釋出鏈才能解」、公開事件欄位皆不變；schema 檔與跨語言向量不變。
+
+#### 7.16.1 保險人組織
+
+`accounts.orgs.kind` 新增 `insurer`（當事人代碼前綴 `is_`）。只由營運者建立：`POST /v1/admin/insurers {name, contract_ref（委託保管契約編號）, owner_email（已註冊並確認信箱之帳號）, annual_included_claims（年費內含件數）}`；不開放自助註冊。保險人組織一律要求二階段驗證（不能關閉）；不能建立紀錄帳戶、登錄代理人、產生 API 金鑰、邀請共同接入之他方（403）。成員沿用 `owner / admin / viewer`：擁有者與管理者可建立、提交、下載；唯讀只看。每件申請須由**兩個不同成員**建立與提交，故實際使用至少需兩名已啟用二階段驗證之擁有者或管理者。
+
+#### 7.16.2 保險人連結
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 1 邀請 | 保險人擁有者／管理者 | `POST …/insurer/links {email, policy_no, policy_from, policy_to, clause_version, consent_document_sha256?}` → 邀請信（7 日、單次；只連後台同一網域） |
+| 2 檢視 | 客戶 | `POST /v1/account/insurer-links/preview {token}`：保險人、保單、期間、**預先同意全文**（特約條款範本第 3 條本文，`pre_consent.text`）、範圍（每件 ≤ 50 筆、≤ 30 日、異議期 5 營業日）、可連結之紀錄帳戶 |
+| 3 確認 | 紀錄帳戶擁有者組織之**擁有者** | `POST /v1/account/insurer-links/accept {token, org_id, tenant_id, agent_ids?（預設全部現行代理人）, step_up_token}`（當場二階段驗證）→ 租戶保管鏈 `insurer_linked {link_id, insurer_party_id, policy_no_sha256, policy_period{from,to}, clause_version, consent_document_sha256, pre_consent_sha256, covered_agents, accepted_by_user_hash, mfa_verified: true}`；共同接入之他方列於 `parties`（可見）。保單號碼只存雜湊 |
+| 終止 | 客戶擁有者或保險人 | `…/insurer-links/{id}/end`、`…/insurer/links/{id}/end`（二階段驗證）→ `insurer_link_ended {link_id, reason: terminated_by_policyholder / terminated_by_insurer}`。**已提出之申請不受影響**；保險期間內發生之事故（**含終止後、保險期間屆滿前發生者**）仍可提出新申請，保險期間外一律拒絕（服務條款第 15 條之 3 第 5 項；特約條款範本第 9 條；§7.16.8 修訂註記） |
+
+#### 7.16.3 調閱申請（一人建立、另一人提交）
+
+| 步 | 誰 | 做什麼 |
+|---|---|---|
+| 1 建立 | 保險人擁有者／管理者 | `POST …/insurer/claims {link_id, claim_ref ≤ 64, period_from, period_to, agent_ids?, action_classes?, declaration_accepted: true}`。連結須已確認（否則 409）；區間 ≤ 30 日、起迄在保險期間內（首日 00:00 至末日 23:59:59.999 台北；連結終止不縮短）、已結束；保險人未設定契約起算日 → 409 `contract_start_missing`。系統只依**分類欄位**（代理人、收件時間、`action_class`）篩出已託管且包裝未銷毀之紀錄，1–50 筆；超過 → 422 `too_many_records {matched, max}`（縮小或分件）；0 筆 → 400。狀態 `draft` |
+| 2 提交 | **另一名**擁有者／管理者 | `POST …/insurer/claims/{id}/submit {requester_public_key, step_up_token}`：建立者本人 → 403 `same_person`；一次性 X25519 金鑰於提交者瀏覽器產生（私鑰強制下載）。以相同條件重新篩選並凍結紀錄清單。異常量（同一理賠案號累計 > 500 筆，或同一連結 90 日內有效申請 > 5 件）→ `review_required`，營運者 `POST /v1/admin/insurer-claims/{id}/review {decision}` 複核申請條件（不看內容）後才通知 |
+| 3 通知 | 系統 | 同一交易：租戶保管鏈 `insurer_claim_request_opened {claim_id, link_id, claim_ref_sha256, period, agent_ids, action_classes, record_hashes, requester_key_id, created_by_user_hash, submitted_by_user_hash, objection_deadline, objection_business_days: 5}`（**理賠案號只存雜湊**）；寄信給紀錄帳戶擁有者組織之擁有者與管理者（不附任何可代為操作之連結）；共同接入之他方後台可見 |
+
+#### 7.16.4 範圍異議
+
+客戶不能阻止開啟，只能在異議期間內就**申請範圍內之個別紀錄**提出異議：`POST …/insurer-claims/{id}/objections {record_hashes, reason ≤ 500}`（擁有者組織之擁有者／管理者；同一筆只能異議一次）→ `insurer_claim_objection_filed {claim_id, objection_id, record_hashes, reason_sha256}`。處理：營運者 `…/objections/{oid}/resolve {outcome: excluded|maintained, outcome_code: out_of_scope|court_order, note?}`（**只做形式審查**：是否逾越申請之區間、代理人、動作類別；是否另有法院命令禁止揭露），或保險人自行同意剔除 `…/insurer/claims/{id}/objections/{oid}/drop`（`insurer_withdrew`）→ `insurer_claim_objection_resolved {claim_id, objection_id, outcome, reason_code, excluded_record_hashes, note_sha256}`，通知雙方。
+
+#### 7.16.5 營業日與期限
+
+「營業日」＝星期一至五，但不含政府行政機關之放假日（特約條款範本第 1 條第 6 款）。放假日以行政院人事行政總處公布之「政府行政機關辦公日曆表」逐年列表（程式 `insurers/business-days.ts`；目前 2026、2027）；臨時停止上班（颱風等）由營運者以 `ADRL_EXTRA_NON_BUSINESS_DAYS` 加入（只會延長）。**通知當日不算入**；期限＝第 5 個營業日之 23:59:59.999（台北）。期間落到未列年份時**不推算**（農曆節日與補假無從推算）：提交時無法計算 → 503 `calendar_missing`；已通知者以「通知時計算之期限」與「現在重算之期限」較晚者為準，重算不能時視為未屆滿（fail closed）。異議期間內、或期滿但仍有未處理之異議 → 不能開啟（409 `objection_period`）。
+
+#### 7.16.6 開啟
+
+期滿且異議皆處理完畢 → 營運者 `POST /v1/admin/insurer-claims/{id}/release`：系統以 ADR 日誌金鑰簽出 `/2`：`document.trigger = insurer_claim`、`source_document_sha256`＝通知事件之 `event_hash`、`records`＝通知之紀錄減去剔除者、`requester_public_key`＝提交者一次性公鑰；`attestation {kind: adr-insurer/1, claim_id, link_id, tenant_id, link_event{log_id,seq,event_hash}, notice_event{…}, objection_window_closed_at, objections_resolved: true, excluded_record_hashes, submitted_by_user_hash, signature}` → 建立釋出（來源 `insurer_claim`）→ §7.6 核准、寫公開釋出鏈、兩層解密 → 只加密給保險人一次性公鑰。釋出包存 90 日，保險人以 `POST …/insurer/claims/{id}/package {step_up_token}` 下載，每次寫 `insurer_package_downloaded`（客戶可見）。保險人於公開釋出鏈寫入前得取消（`insurer_claim_cancelled`；之後已建立之釋出不能寫入公開釋出鏈）。
+
+`adr-insurer/1` 之驗證：ADR 簽章；兩事件皆在該租戶保管鏈、雜湊與 ADR Ledger 簽章正確、類型正確、`link_id`／`claim_id` 相符、通知在連結之後；事故區間在連結事件之保險期間內且 ≤ 30 日；`records`＝通知紀錄減去剔除者；申請人金鑰代號、提交者雜湊與通知相同；`objection_window_closed_at` 晚於通知所載期限、不晚於 `issued_at`；且該申請**現在**仍處於期滿待開啟狀態、剔除清單與服務相同（`attestation.claim_not_in_force`；同一授權書於建立釋出後重送亦屬之）。
+
+**公開釋出鏈**：`core.trigger = insurer_claim`（使用者拍板標示），`source_document_sha256`＝通知事件雜湊（每件不同，不會把同一保戶之多件申請串在一起）。**不載**：保險人、客戶名稱、保單號碼、理賠案號、租戶代碼、申請編號。
+
+**客戶對等**：客戶後台可看每件申請、紀錄、異議與結果、每次下載時間；紀錄帳戶擁有者得 `POST …/insurer-claims/{id}/retrieve` 以自己的 owner 包裝取回同一批（不經兩層金鑰、不寫公開紀錄；各筆寫 `escrow_downloaded`）。共同接入之他方唯讀，證明包依既有後台下載。
+
+**計費**：不向客戶收費。開啟（釋出執行完成）時計入保險人**當時所屬之契約年度**（§7.16.8；修訂前為台北日曆年）件數，第 `annual_included_claims + 1` 件起標示「超額，待收費」（`accounts.insurer_claim_billing`，記 `contract_year_from／to`）；付款參考由營運者 `POST /v1/admin/insurer-claims/{id}/payment {payment_ref}` 登記。未開啟（取消、複核駁回）者不計。
+
+#### 7.16.7 錯誤碼、事件、資料表、設定
+
+| 項目 | 變更 |
+|---|---|
+| 錯誤碼（新增） | 403 `same_person`、422 `too_many_records`、409 `objection_period`、503 `calendar_missing`；409 `contract_start_missing`（§7.16.8） |
+| 租戶保管事件（新增） | `insurer_linked`、`insurer_link_ended`、`insurer_claim_request_opened`、`insurer_claim_objection_filed`、`insurer_claim_objection_resolved`、`insurer_claim_cancelled`、`insurer_package_downloaded` |
+| 端點（新增；第一期只有後台，不列入開發者文件） | 保險人 `/v1/account/orgs/{org_id}/insurer/links*`、`…/insurer/claims*`；客戶 `/v1/account/insurer-links/preview|accept`、`/v1/account/orgs/{org_id}/insurer-links*`、`…/insurer-claims*`；營運者 `/v1/admin/insurers`、`/v1/admin/insurer-claims*` |
+| 資料表（migration 130，只增） | `accounts.insurers`、`insurer_links`、`insurer_claims`、`insurer_claim_events`（只增）、`insurer_claim_objections`、`insurer_claim_packages`、`insurer_claim_billing`；`parties`／`orgs.kind` 新增 `insurer`；`escrow.release_sources.source_kind` 新增 `insurer_claim` |
+| 設定 | `ADRL_EXTRA_NON_BUSINESS_DAYS`（臨時停班日）、`ADRL_INSURER_CLAIM_SWEEP_MS`（期滿通知、已開啟通知、釋出包刪除、每月調閱月報（§7.16.8）之排程，預設 15 分鐘；營運者亦可 `POST /v1/admin/insurer-claims/sweep`） |
+| 增補（§7.16.8；migration 150，只增） | `accounts.insurers.contract_start`、`contract_start_set_at`；`insurer_claim_billing.contract_year_from／to`（唯一鍵改為保險人＋契約年度首日＋序號）；`accounts.insurer_monthly_reports`（只增）；端點見 §7.16.8 |
+
+#### 7.16.8 修訂註記（2026-12-13）：連結終止之效果、契約年度、稽核報表與月報
+
+> 依據：使用者 2026-12-13 拍板（「照建議，三項都做」）；服務條款第 15 條之 3 第 5 項（字面）、三方契約第 12 條之 1 第 4 項、保險公司委託保管契約範本第 2 條、第 7 條第 2 項、保單特約條款範本第 9 條。本節為 v0.1.15 之**修訂註記**，不升版號：信封、授權書 `/2` 與 `adr-insurer/1` 之欄位與驗證、公開事件欄位、schema 檔與跨語言向量皆不變。
+
+1. **連結終止不縮短範圍**：修訂前，終止後只能就「終止前」之事故申請。修訂後照服務條款第 15 條之 3 第 5 項字面：任一方終止連結，不影響保險期間內發生之事故（含終止後、保險期間屆滿前發生者）之申請；保險期間外一律拒絕（區間須在保險期間首日 00:00:00.000 至末日 23:59:59.999 台北之內）。`adr-insurer/1` 驗證本來只比對保險期間，不需變更。系統沒有「續保自動涵蓋」：每張保單（保險期間）各自一個連結，續保或新保單須重新邀請並經客戶確認。
+2. **契約年度**：`POST /v1/admin/insurers` 必填 `contract_start`（YYYY-MM-DD，須為實際存在之日期）；既有保險人以 `POST /v1/admin/insurers/{org_id}/contract-start {contract_start}` 設定或更正。契約年度＝起算日起每 12 個月，週年日一律由起算日推算：起算日為 2 月 29 日者，非閏年以 2 月 28 日為週年日、閏年仍為 2 月 29 日。期間以台北日期計（首日 00:00 至下一週年日前一日 23:59:59.999）。開啟時計入**開啟當時**所屬之契約年度；序號與超額依該年度重新計算。未設定起算日 → 建立申請、營運者建立釋出皆 409 `contract_start_missing`（不退回日曆年：避免同一年度被兩種算法各算一次而多收或少收超額費）。migration 150 把既有開啟紀錄補為原日曆年（1/1～12/31）。
+3. **稽核報表（CSV）**：保險人任一成員 `GET /v1/account/orgs/{org_id}/insurer/claims/export?from&to`（依**建立時間**，台北日期、含首尾、≤ 366 日）：每件一列——申請編號、理賠案號、保戶、保單號碼、事故時間、狀態、建立人與時間、提交人與時間、通知保戶時間、異議期限、申請筆數、異議件數與筆數、異議處理（編號、筆數、結果代碼之中文、剔除筆數）、開啟時間與筆數、下載次數與每次下載之時間及下載人、計入之契約年度、第幾件、是否超額、付款參考。客戶（紀錄帳戶之擁有者與共同接入之他方）`GET /v1/account/orgs/{org_id}/insurer-claims/export?from&to`（依**通知時間**；不含草稿）：同上但**不含保險人人員、計費**。兩者皆**不含**紀錄內容、紀錄雜湊、異議理由與審查說明之文字。UTF-8（含 BOM）、CRLF、每格加雙引號；以 `=`、`+`、`-`、`@`、tab、CR 開頭之儲存格前置單引號（防公式注入）。
+4. **每月調閱月報**：排程（`sweep`）於每月 1 日 00:00（台北）起，對上月底前已建立之保險人，寄上月月報給其擁有者與管理者（不寄唯讀）：新申請件數（依建立時間，與 CSV 同一基準）與其中已提交件數、開啟件數與其中超額件數、保戶異議件數、截至上月底之契約年度累計開啟件數與年費內含件數；上月無任何申請、開啟、異議者亦寄送並載明「沒有調閱」（委託保管契約範本第 7 條第 2 項「每月調閱月報」）。信中只有件數，不含理賠案號、保戶或保單；按鈕連到後台匯出頁（已預填上月期間，須登入）。每一保險人每月先寫一列 `accounts.insurer_monthly_reports`（只增）再寄信，排程重跑不重寄；服務停機錯過 1 日者於同月稍後補寄，不補寄更早月份。

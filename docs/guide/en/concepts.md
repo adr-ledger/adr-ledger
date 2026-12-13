@@ -70,7 +70,7 @@ In the demo environment and the local development ledger, layers 2 and 3 use a s
 
 | Data | The business | AI vendor (where the SDK runs) | ADR Ledger | Anyone |
 |---|---|---|---|---|
-| Original record and master secret m | No (Yes when the business runs the SDK itself) | Yes - local original store | Encrypted copy (closed in the normal course; opened on a court order, an arbitration award or both sides' consent, publicly logged first) | No |
+| Original record and master secret m | No (Yes when the business runs the SDK itself) | Yes - local original store | Encrypted copy (closed in the normal course; opened with the consent of the side holding it, or on a court order or arbitral award, publicly logged first) | No |
 | Fingerprints, plaintext fields, receipts | Can download with access rights | Yes - receipt copies in the original store | Yes | No |
 | Signed tree roots, timestamps, Bitcoin anchors | Yes | Yes | Yes | Yes - public |
 | Verifier | Yes | Yes | Yes | Yes - open source |

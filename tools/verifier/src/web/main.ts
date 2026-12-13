@@ -10,6 +10,7 @@ import { classify, type NamedJson } from '../inputs.js';
 import { GROUPS, REASON_TEXT, STATUS_MARK, type GroupId } from '../texts.js';
 import { parseJsonStrict } from '../strict-json.js';
 import { escrowChecks, openEscrowInputs, parseEscrowKey, type EscrowOpened } from '../escrow.js';
+import { authorizationFailed, inspectAuthorization, isAuthorization, type AuthorizationReport } from '../authorization.js';
 import { DEMO_KEY_LABEL } from '../trust.js';
 import { KEY_PROTECTION_NOTE } from '../certificate.js';
 
@@ -49,6 +50,7 @@ const KIND_TEXT: Record<string, string> = {
   certificate: '證明書',
   mirror: '公開鏡像',
   escrow: '託管信封或釋出包（請於「解密託管」提供私鑰）',
+  authorization: '釋出授權書（檢視開啟依據）',
   unknown: '無法辨識',
 };
 
@@ -276,12 +278,42 @@ function caseSection(g: GroupId, cs: CheckResult[]) {
   return sec;
 }
 
+/** v0.1.15：釋出授權書之檢視（開啟依據、來源文件指紋、ADR 簽章）；不進證據鏈驗證。 */
+function authorizationSection(rs: AuthorizationReport[]): HTMLElement {
+  const sec = el('section', { class: 'group', id: 'authorizations' }, el('h3', {}, '釋出授權書'));
+  for (const r of rs) {
+    const box = el('div', { class: 'auth', 'data-auth': r.source });
+    box.append(el('p', {}, el('b', {}, r.source), r.legacy ? el('span', { class: 'tag legacy' }, '舊格式（v0.1.13 以前，已停收）') : el('span', { class: 'k' }, `（${r.format}）`)));
+    const dl = el('dl', { class: 'kv' });
+    const row = (k: string, v: string, mono = false) => dl.append(el('dt', {}, k), el('dd', mono ? { class: 'mono' } : {}, v));
+    row('開啟依據', r.trigger_label);
+    if (r.source_document_sha256) row(`來源文件指紋${r.source_label ? `（${r.source_label}）` : ''}`, r.source_document_sha256, true);
+    row('紀錄', `${r.records} 筆`);
+    if (r.requester_key_id) row('申請人一次性金鑰', `${r.requester_key_id.slice(0, 16)}…`, true);
+    if (r.attestation_label) row('證明方式', r.attestation_label);
+    row('授權書雜湊（應與公開開啟紀錄相同）', r.authorization_sha256, true);
+    box.append(dl);
+    const ul = el('ul', { class: 'checks' });
+    const icon = { pass: '✓', fail: '✗', not_checked: '－', not_applicable: '－' }[r.signature.status];
+    ul.append(el('li', { class: r.signature.status === 'pass' ? 'pass' : r.signature.status === 'fail' ? 'fail' : 'na' }, `${icon} ADR 簽章：${r.signature.detail}`));
+    if (!r.legacy) ul.append(el('li', { class: 'na' }, '－ 保管紀錄中之同意／通知事件是否存在、是否仍有效：需 ADR Ledger 之資料，本機無法查核'));
+    for (const p of r.problems) ul.append(el('li', { class: 'fail' }, `✗ ${p}`));
+    box.append(ul);
+    sec.append(box);
+  }
+  return sec;
+}
+
 async function refresh() {
   renderFiles();
-  const usable = [...loaded.filter((f) => !f.error), ...escrowOpened.map((o) => o.original)];
+  const all = [...loaded.filter((f) => !f.error), ...escrowOpened.map((o) => o.original)];
+  const trustFps = ($('trust') as HTMLInputElement).value.split(/[\s,，]+/).filter(Boolean);
+  const auths = all.filter((f) => isAuthorization(f.json)).map((f) => inspectAuthorization(f, all, { trustedKeyFingerprints: trustFps }));
+  const usable = all.filter((f) => !isAuthorization(f.json));
   if (!usable.length) {
-    $('out').replaceChildren();
+    $('out').replaceChildren(...(auths.length ? [el('div', { id: 'verdict', class: auths.some(authorizationFailed) ? 'inconsistent' : 'unverifiable' }, el('h2', {}, auths.some(authorizationFailed) ? '授權書有問題' : '只檢視釋出授權書')), authorizationSection(auths)] : []));
     lastReport = undefined;
+    renderOpts();
     return;
   }
   const secretText = ($('secret') as HTMLInputElement).value.trim();
@@ -305,6 +337,7 @@ async function refresh() {
       },
     );
     renderReport(lastReport);
+    if (auths.length) $('out').append(authorizationSection(auths));
   } catch (e) {
     $('out').replaceChildren(el('div', { id: 'verdict', class: 'unverifiable' }, el('h2', {}, '驗證器內部錯誤'), el('p', {}, String((e as Error).message))));
   }
