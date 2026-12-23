@@ -20,7 +20,7 @@
     "test:network": "ADRL_NETWORK_TESTS=1 vitest run test/network.test.ts"
   },
   "dependencies": {
-    "@noble/curves": "^2.0.0",
+    "@noble/curves": "^2.5.1",
     "@noble/hashes": "^2.0.0"
   },
   "homepage": "https://adrledger.com/docs/",
