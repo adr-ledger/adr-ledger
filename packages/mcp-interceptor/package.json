@@ -50,7 +50,7 @@
   "dependencies": {
     "@adr-ledger/core": "0.1.0-preview.2",
     "@adr-ledger/sdk": "0.1.0-preview.2",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "zod": "^3.25.0"
   },
   "publishConfig": {
