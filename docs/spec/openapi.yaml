@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: ADR Ledger core evidence service
-  version: 0.1.15
+  version: 0.1.19
   description: |
     Spec v0.1.1 = v0.1 (frozen 2026-12-08) + additive addenda (see docs/spec/README.md 變更紀錄). Intake, append-only Merkle log (RFC 6962), signed receipts,
     STH, inclusion/consistency proofs. Record schemas live in ./schemas (generated from code).
@@ -42,6 +42,20 @@ info:
     POST /v1/admin/insurers/{org_id}/contract-start; 409 contract_start_missing); ADDED CSV audit exports
     GET /v1/account/orgs/{org_id}/insurer/claims/export and GET /v1/account/orgs/{org_id}/insurer-claims/export; the insurer-claim
     sweep also sends the monthly report (monthly_reports).
+    v0.1.16 (2027-01-01) ADDED AI control reports (spec 07-control-report): /v1/account/orgs/{org_id}/control-reports*,
+    /v1/account/orgs/{org_id}/insurer/control-reports*, GET /v1/account/features. Console only (session cookie); behind the
+    service flag ADRL_CONTROL_REPORT (default off → these paths answer 404). New signature domain adr-ledger/0.1/control_report.
+    Custody events control_report_issued / control_report_shared / control_report_downloaded (insurer retrievals, written first).
+    Existing paths do not change.
+    v0.1.17 (2027-01-01) ADDED GET /v1/logs/{log_id}/proof/bundle (read-only complete proof bundle for the SDK proof backfill,
+    spec 04 §4). Existing paths and fields do not change.
+    v0.1.19 (FT, 2027-01-01) ADDED, all behind ADRL_FREE_TIER_CUSTODY (default escrow = unchanged; spec 06-escrow §7.17):
+    free developer tier (fingerprints only, originals not held). POST /v1/records step 8c for developer-tier tenants only:
+    422 escrow_not_offered / 403 intake_suspended / 429 rate_limited; GET/POST /v1/account/orgs/{org_id}/tenants/{tenant_id}/tier
+    (self-service upgrade to the insurable tier, one way); POST /v1/admin/tenants/{tenant_id}/intake-suspension; GET /v1/tenant,
+    account tenant lists and the continuity report gain custody_tier / original_custody: none (only when the flag is on or the
+    tenant is fingerprints-only); certificate original_custody gains basis / held (developer tier only); GET /v1/plans free plan
+    gains tier / custody / upgrade (flag on only); GET /v1/account/auth-config gains free_tier. Existing paths do not change.
 servers:
   - url: http://localhost:8787
 security:
@@ -313,9 +327,10 @@ paths:
         '201': { description: 'accepted, new leaf. v0.1.4: when the party was inferred from the agent registration, party_inferred ("agent_registration") and inferred_party {field, party_id, label} sit next to the receipt (the signed receipt itself is unchanged)', content: { application/json: { schema: { type: object, properties: { receipt: { $ref: '#/components/schemas/Receipt' }, party_inferred: { type: string, enum: [agent_registration] }, inferred_party: { type: object, properties: { field: { type: string, enum: [vendor_id, deployer_id] }, party_id: { type: string }, label: { type: string } } } } } } } }
         '200': { description: idempotent replay, original receipt returned unchanged }
         '401': { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: tenant_mismatch / unknown_agent / unknown_key / key_revoked }
+        '403': { description: 'tenant_mismatch / unknown_agent / unknown_key / key_revoked; v0.1.19 intake_suspended (free developer tier suspended by the operator for abuse; written records stay)' }
         '409': { description: record_hash_conflict }
-        '422': { description: 'v0.1.9 step 8b: escrow_required (service ADRL_ESCROW_CUSTODY=required, tenant not hash_only, no escrow) / escrow_hash_mismatch / escrow_mismatch (header of another record) / escrow_layer_key_unknown (release wrap not sealed to a current operator / custodian layer key) / escrow_wrap_unsupported (v0.1.11: deployer wrap no longer accepted); schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
+        '429': { description: 'v0.1.19 step 8c (free developer tier only): rate_limited (ADRL_FREE_TIER_RATE_PER_MIN per record account; Retry-After)' }
+        '422': { description: 'v0.1.19 step 8c (free developer tier only): escrow_not_offered (the tier does not hold originals; send without escrow or upgrade first). v0.1.9 step 8b: escrow_required (service ADRL_ESCROW_CUSTODY=required, tenant not hash_only, no escrow) / escrow_hash_mismatch / escrow_mismatch (header of another record) / escrow_layer_key_unknown (release wrap not sealed to a current operator / custodian layer key) / escrow_wrap_unsupported (v0.1.11: deployer wrap no longer accepted); schema_invalid / wrong_region / optional_field_disabled / bad_signature / party_tag_mismatch (v0.1.2: vendor_id must equal the tenant''s vendor; an agent with serves_party_id that carries deployer_id (dp_) / vendor_id (vd_) must carry exactly that id; v0.1.4: a missing code is accepted and inferred from the agent registration (response party_inferred: agent_registration); details.problems[])' }
         '503': { description: unavailable (retry with the same envelope) }
   /v1/records/{record_hash}:
     get:
@@ -487,6 +502,18 @@ paths:
                   second: { type: integer }
                   proof: { type: array, items: { $ref: '#/components/schemas/Hex64' } }
         '400': { description: bad_request }
+  /v1/logs/{log_id}/proof/bundle:
+    get:
+      x-site-hidden: '紀錄永續（A2）：SDK 背景補齊證明包所用；官網「紀錄永續」頁與條款草稿待使用者審（2027-01-01），審定前不列於開發者文件'
+      summary: 'v0.1.17: complete proof bundle (spec 04 §2) for leaf seq — smallest STH covering it, inclusion proof, consistency proofs to the first RFC 3161-stamped and the first region-anchored STH, timestamps[], anchors[] (region_head + OpenTimestamps). Same assembly as certificate bundles; read-only. timestamps / anchors are empty until the anchoring service has stamped / anchored a covering STH. Used by the SDK proof backfill (spec 04 §4)'
+      parameters:
+        - { name: log_id, in: path, required: true, schema: { type: string } }
+        - { name: seq, in: query, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200': { description: '{bundle (spec 04 §2), summary {seq, sth_tree_size, timestamped, anchor_status (null | pending | bitcoin_unconfirmed | confirmed)}}' }
+        '400': { description: bad_request }
+        '401': { description: unauthorized }
+        '404': { description: 'not_found (no such entry, or not yet covered by an STH — retry within mmd)' }
   /v1/escrow/keys:
     get:
       summary: Registered escrow recipient public keys of the caller tenant (newest = active). SDKs pin their own copy; this is for comparison.

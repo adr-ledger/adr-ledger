@@ -1,5 +1,6 @@
 // 離線網頁版：與 CLI 共用 verify.ts／format.ts／texts.ts。不發任何網路請求。
 
+import { REDACTION_NOTE, redactionLine } from '../redaction.js';
 import { verifyFiles, VERIFIER_VERSION, type CaseReport, type CheckResult } from '../verify.js';
 import { allChecks, caseStatus, COMPARE_MARK, headerWarnings, upstreamLine, verdictExplanation, verdictHeadline } from '../format.js';
 import { UPSTREAM_NOTE } from '../confirmation.js';
@@ -11,8 +12,12 @@ import { GROUPS, REASON_TEXT, STATUS_MARK, type GroupId } from '../texts.js';
 import { parseJsonStrict } from '../strict-json.js';
 import { escrowChecks, openEscrowInputs, parseEscrowKey, type EscrowOpened } from '../escrow.js';
 import { authorizationFailed, inspectAuthorization, isAuthorization, type AuthorizationReport } from '../authorization.js';
+import { controlReportFailed, inspectControlReport, isControlReport, type ControlReportCheckReport } from '../control-report.js';
 import { DEMO_KEY_LABEL } from '../trust.js';
 import { KEY_PROTECTION_NOTE } from '../certificate.js';
+import { APPORTIONMENT_TEXT, CELL_ORDER, type ApportionmentReport } from '../apportionment.js';
+import { renderApportionmentHtml } from '../apportionment-render.js';
+import { LOCKUP_URI } from '../brand.js';
 
 interface Loaded {
   name: string;
@@ -175,11 +180,21 @@ function renderReport(r: CaseReport) {
     card.style.marginBottom = '16px';
     out.append(card);
   }
+  if (r.apportionment?.content.rows.length) out.append(apportionmentCard(r.apportionment));
   if (r.upstream_ids?.length) {
     const card = el('article', { class: 'item upstream', 'data-item': 'upstream_ids' });
     card.append(el('header', {}, el('h3', {}, '上游請求編號（供向模型／平台供應商調閱比對）'), el('div', { class: 'note' }, UPSTREAM_NOTE)));
     const ul = el('ul', { class: 'checks' });
     for (const u of r.upstream_ids) ul.append(el('li', { 'data-upstream': u.record }, el('span', { class: 'd mono' }, upstreamLine(u))));
+    card.append(ul);
+    card.style.marginBottom = '16px';
+    out.append(card);
+  }
+  if (r.redactions?.length) {
+    const card = el('article', { class: 'item redactions', 'data-item': 'redactions' });
+    card.append(el('header', {}, el('h3', {}, '遮蔽清單（送件前由 SDK 遮蔽之欄位）'), el('div', { class: 'note' }, REDACTION_NOTE)));
+    const ul = el('ul', { class: 'checks' });
+    for (const x of r.redactions) ul.append(el('li', { 'data-redaction': x.record }, el('span', { class: 'd mono' }, redactionLine(x))));
     card.append(ul);
     card.style.marginBottom = '16px';
     out.append(card);
@@ -304,14 +319,100 @@ function authorizationSection(rs: AuthorizationReport[]): HTMLElement {
   return sec;
 }
 
+/** v0.1.16：保戶 AI 控制報告（只驗 ADR 簽章與內容雜湊，不進證據鏈驗證）。 */
+function controlReportSection(rs: ControlReportCheckReport[]): HTMLElement {
+  const sec = el('section', { class: 'group', id: 'control-reports' }, el('h3', {}, 'AI 控制報告'));
+  for (const r of rs) {
+    const box = el('div', { class: 'auth', 'data-control-report': r.source });
+    box.append(el('p', {}, el('b', {}, r.source), el('span', { class: 'k' }, `（${r.report_id ?? '—'}）`)));
+    const dl = el('dl', { class: 'kv' });
+    const row = (k: string, v: string, mono = false) => dl.append(el('dt', {}, k), el('dd', mono ? { class: 'mono' } : {}, v));
+    row('期間', `${r.period.from ?? '—'} → ${r.period.to ?? '—'}`, true);
+    row('紀錄帳戶／代理人', `${r.tenant_id ?? '—'}／${r.agents} 個`);
+    row('內容雜湊', r.content_hash ?? '—', true);
+    box.append(dl);
+    const ul = el('ul', { class: 'checks' });
+    const icon = { pass: '✓', fail: '✗', not_checked: '－' }[r.signature.status];
+    ul.append(el('li', { class: r.signature.status === 'pass' ? 'pass' : r.signature.status === 'fail' ? 'fail' : 'na' }, `${icon} ${r.signature.detail}`));
+    for (const p of r.problems) ul.append(el('li', { class: 'fail' }, `✗ ${p}`));
+    ul.append(el('li', { class: 'na' }, `－ ${r.note}`));
+    box.append(ul);
+    sec.append(box);
+  }
+  return sec;
+}
+
+function download(name: string, type: string, text: string) {
+  const blob = new Blob([text], { type });
+  const a = el('a', { href: URL.createObjectURL(blob), download: name }) as HTMLAnchorElement;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** v0.1.18 歸因報告（規格 07-apportionment）：四格事實表＋匯出 JSON／HTML（中英）；HTML 可用瀏覽器列印成 PDF */
+function apportionmentCard(ap: ApportionmentReport): HTMLElement {
+  const T = APPORTIONMENT_TEXT.zh;
+  const card = el('article', { class: 'item apportionment', 'data-item': 'apportionment' });
+  card.append(
+    el(
+      'header',
+      {},
+      el('h3', {}, '歸因報告：四格事實（保戶設錯／廠商未載入新設定／AI 偏離／人為核可）'),
+      el('div', { class: 'note' }, `${T.statements.no_liability} ${T.statements.cells_not_exclusive}`),
+    ),
+  );
+  const ul = el('ul', { class: 'checks' });
+  for (const row of ap.content.rows) {
+    const li = el('li', { 'data-apportionment-row': row.row_id });
+    li.append(
+      el(
+        'span',
+        {},
+        el('b', {}, `${row.row_id} ${row.action.phase} #${row.action.seq}（${row.action.action_class ?? '—'}）`),
+        ' ',
+        el(
+          'span',
+          { class: 'd' },
+          ...CELL_ORDER.map((k) => {
+            const c = row.cells.find((x) => x.cell === k)!;
+            return el('span', { 'data-cell': k, 'data-state': c.state }, `${T.cells[k]}：${T.stateShort[c.state]}　`);
+          }),
+          '結論：（留白）',
+        ),
+      ),
+    );
+    ul.append(li);
+  }
+  card.append(ul);
+  const opts = LOCKUP_URI ? { lockupDataUri: LOCKUP_URI } : {};
+  const bJson = el('button', { type: 'button', id: 'ap-json' }, '下載歸因報告 JSON');
+  bJson.addEventListener('click', () => download('apportionment.json', 'application/json', JSON.stringify(ap, null, 2) + '\n'));
+  const bZh = el('button', { type: 'button', id: 'ap-html-zh' }, '下載 HTML（中文）');
+  bZh.addEventListener('click', () => download('apportionment.zh.html', 'text/html', renderApportionmentHtml(ap, 'zh', opts)));
+  const bEn = el('button', { type: 'button', id: 'ap-html-en' }, '下載 HTML（English）');
+  bEn.addEventListener('click', () => download('apportionment.en.html', 'text/html', renderApportionmentHtml(ap, 'en', opts)));
+  card.append(el('p', {}, bJson, ' ', bZh, ' ', bEn), el('p', { class: 'note' }, `內容雜湊 ${ap.content_hash}。HTML 以瀏覽器「列印」即可存成 PDF。${T.statements.mechanical}`));
+  card.style.marginBottom = '16px';
+  return card;
+}
+
 async function refresh() {
   renderFiles();
   const all = [...loaded.filter((f) => !f.error), ...escrowOpened.map((o) => o.original)];
   const trustFps = ($('trust') as HTMLInputElement).value.split(/[\s,，]+/).filter(Boolean);
   const auths = all.filter((f) => isAuthorization(f.json)).map((f) => inspectAuthorization(f, all, { trustedKeyFingerprints: trustFps }));
-  const usable = all.filter((f) => !isAuthorization(f.json));
+  const reports = all.filter((f) => isControlReport(f.json)).map((f) => inspectControlReport(f, { trustedKeyFingerprints: trustFps }));
+  const usable = all.filter((f) => !isAuthorization(f.json) && !isControlReport(f.json));
   if (!usable.length) {
-    $('out').replaceChildren(...(auths.length ? [el('div', { id: 'verdict', class: auths.some(authorizationFailed) ? 'inconsistent' : 'unverifiable' }, el('h2', {}, auths.some(authorizationFailed) ? '授權書有問題' : '只檢視釋出授權書')), authorizationSection(auths)] : []));
+    const crBad = reports.some(controlReportFailed);
+    const crOk = reports.length && reports.every((r) => r.signature.status === 'pass');
+    $('out').replaceChildren(
+      ...(auths.length ? [el('div', { id: 'verdict', class: auths.some(authorizationFailed) ? 'inconsistent' : 'unverifiable' }, el('h2', {}, auths.some(authorizationFailed) ? '授權書有問題' : '只檢視釋出授權書')), authorizationSection(auths)] : []),
+      ...(reports.length && !auths.length ? [el('div', { id: 'verdict', class: crBad ? 'inconsistent' : crOk ? 'consistent' : 'unverifiable' }, el('h2', {}, crBad ? '控制報告不一致' : crOk ? '控制報告簽章一致' : '控制報告：金鑰未釘選，無法驗證'))] : []),
+      ...(reports.length ? [controlReportSection(reports)] : []),
+    );
     lastReport = undefined;
     renderOpts();
     return;
@@ -334,10 +435,12 @@ async function refresh() {
         bitcoinNetwork: regtest ? 'regtest' : 'mainnet',
         ...(blockHeaders ? { blockHeaders: blockHeaders.map } : {}),
         ...(mirrorFiles.length ? { mirror: mirrorFiles } : {}),
+        apportionment: true,
       },
     );
     renderReport(lastReport);
     if (auths.length) $('out').append(authorizationSection(auths));
+    if (reports.length) $('out').append(controlReportSection(reports));
   } catch (e) {
     $('out').replaceChildren(el('div', { id: 'verdict', class: 'unverifiable' }, el('h2', {}, '驗證器內部錯誤'), el('p', {}, String((e as Error).message))));
   }

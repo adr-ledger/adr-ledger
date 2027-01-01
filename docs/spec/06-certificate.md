@@ -176,3 +176,5 @@ HTML／PDF 於「所列紀錄」該筆標示同一固定文字；`wraps_destroye
 **v0.1.13 增補（06-escrow §7.14）**：`released` 之 `releases[]` 每項另帶 `approver_count`（該次實際核准人數）與 `approvals_required`（寫入公開釋出鏈當時之最低核准數；v0.1.13 以前之釋出固定為兩人規則，呈現為 2）。HTML／PDF 於該筆另列「（釋出時間 釋出，N 人核准）」；N＝1 者加註「過渡期單人核准」。證明書簽章網域與驗證規則不變。
 
 **v0.1.15 增補（06-escrow §7.15、§7.16）**：`releases[].trigger`（開啟依據）取值為 `owner_consent`（AI 廠商同意）、`insurer_claim`（保險理賠）、`court_letter`（法院命令）、`arbitral_letter`（仲裁判斷）；`court`／`arbitration`／`mutual_consent` 只出現在 v0.1.13 以前之釋出（標「舊格式」）。HTML／PDF 於該筆之釋出說明改為「（釋出時間 依〈開啟依據〉釋出，N 人核准）」，固定中文見 `RELEASE_TRIGGER_LABELS_ZH`（`certificate/render.ts`）；對應法律聲明 ¶4.6。證明書簽章網域與驗證規則不變。
+
+**v0.1.19 增補（06-escrow §7.17，免費開發者層）**：租戶於收件時為開發者層（`tenant_modes.basis = free_developer_tier`）之紀錄，`original_custody` 另帶 `basis: "free_developer_tier"` 與 `held: "none"`（ADR Ledger 未持有原文或其加密副本），`label` 改為「原文未託管（免費開發者層只存指紋；ADR Ledger 未持有原文或其加密副本，原文須由持有人提出）」；證明書含此類紀錄時，`not_proven` 末尾另加固定文字 `DEVELOPER_TIER_LIMITATION_ZH`（`certificate/service.ts`）。企業契約之 `hash_only` 與其他狀態輸出不變。證明書簽章網域與驗證規則不變。

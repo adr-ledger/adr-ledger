@@ -72,6 +72,8 @@ interface Log {
 
 export interface FakeLedgerState {
   post_count: number;
+  /** v0.1.17: GET …/proof/bundle and …/proof/inclusion requests served (proof backfill tests). */
+  proof_requests?: { bundle: number; inclusion: number };
   entries: Array<{ log_id: string; seq: number; record: Record<string, unknown>; chain: Receipt['payload']['chain'] }>;
 }
 
@@ -92,6 +94,13 @@ export class FakeLedger {
   escrowRequired = false;
   /** v0.1.12: record hashes a dispute preservation notice covers (control: POST /holds {record_hashes}); GET /v1/dispute-holds. */
   heldHashes = new Set<string>();
+  /**
+   * v0.1.17 (spec 04 §4) GET /v1/logs/{log_id}/proof/bundle (control: POST /bundle {mode, anchor, timestamped}):
+   * off = route absent (404, like a service older than v0.1.17); on = complete bundle with a fake TSA token / OTS anchor;
+   * tamper_path = wrong inclusion path; foreign_head = region_head of a different tree size.
+   */
+  bundle: { mode: 'off' | 'on' | 'tamper_path' | 'foreign_head'; anchor: 'none' | 'pending' | 'confirmed'; timestamped: boolean; delayMs?: number } = { mode: 'off', anchor: 'none', timestamped: false };
+  private proofRequests = { bundle: 0, inclusion: 0 };
   private api: Server;
   private control: Server;
   private sockets = new Set<Socket>();
@@ -159,7 +168,7 @@ export class FakeLedger {
     for (const [log_id, log] of this.logs) {
       log.entries.forEach((e, i) => entries.push({ log_id, seq: e.seq, record: e.record, chain: log.receipts[i]!.payload.chain }));
     }
-    return { post_count: this.postCount, entries };
+    return { post_count: this.postCount, entries, proof_requests: { ...this.proofRequests } };
   }
 
   // ---- admin helpers usable in-process (tests) ----
@@ -222,8 +231,13 @@ export class FakeLedger {
         this.heldHashes = new Set(json.record_hashes ?? []);
         return send(res, 200, { ok: true });
       }
+      if (req.method === 'POST' && url.pathname === '/bundle') {
+        this.bundle = { mode: json.mode ?? 'on', anchor: json.anchor ?? 'none', timestamped: !!json.timestamped, delayMs: json.delay_ms ?? 0 };
+        return send(res, 200, { ok: true });
+      }
       if (req.method === 'POST' && url.pathname === '/clear') {
         this.escrowRequired = false;
+        this.bundle = { mode: 'off', anchor: 'none', timestamped: false };
         this.heldHashes.clear();
         this.clearFaults();
         return send(res, 200, { ok: true });
@@ -427,7 +441,16 @@ export class FakeLedger {
       if (!e) return send(res, 404, { error: 'not_found' });
       return send(res, 200, { leaf_input: e, leaf_hash: toHex(log.leaves[seq]!), receipt: log.receipts[seq] });
     }
+    if (rest === 'proof/bundle') {
+      if (this.bundle.mode === 'off') return send(res, 404, { error: 'not_found' });
+      this.proofRequests.bundle++;
+      if (this.bundle.delayMs) await sleep(this.bundle.delayMs);
+      const seq = Number(q.get('seq'));
+      if (!(seq >= 0 && seq < size)) return send(res, 404, { error: 'not_found', message: 'not yet covered by an STH' });
+      return send(res, 200, { bundle: await this.fakeBundle(log_id, log, seq, size) });
+    }
     if (rest === 'proof/inclusion') {
+      this.proofRequests.inclusion++;
       const seq = Number(q.get('seq'));
       const ts = q.has('tree_size') ? Number(q.get('tree_size')) : size;
       if (!(seq >= 0 && seq < ts && ts <= size)) return send(res, 400, { error: 'bad_request' });
@@ -441,6 +464,36 @@ export class FakeLedger {
       return send(res, 200, { first, second, proof: consistencyProof(this.getter(log), first, second).map(toHex) });
     }
     return send(res, 404, { error: 'not_found' });
+  }
+
+  /** v0.1.17: spec 04 §2 bundle against the STH of `size`; a one-leaf region tree; fake TSA token / OTS bytes (not verifiable). */
+  private async fakeBundle(log_id: string, log: Log, seq: number, size: number) {
+    const sth = await this.signedSth(log_id, log, size);
+    let audit = inclusionProof(this.getter(log), seq, size).map(toHex);
+    if (this.bundle.mode === 'tamper_path') audit = audit.length ? [toHex(new Uint8Array(32)), ...audit.slice(1)] : [toHex(new Uint8Array(32))];
+    const head = { spec: SPEC_ID, type: 'log_head', log_id, tree_size: this.bundle.mode === 'foreign_head' ? size + 1 : size, root_hash: sth.payload.root_hash, sth_timestamp: sth.payload.timestamp };
+    const headHash = toHex(leafHash(canonicalize(head)));
+    const e = log.entries[seq]!;
+    return {
+      spec: SPEC_ID,
+      type: 'proof_bundle',
+      created_at: sth.payload.timestamp,
+      region: this.region,
+      entry: { leaf_input: e, leaf_hash: toHex(log.leaves[seq]!) },
+      receipt: log.receipts[seq],
+      inclusion: { seq, tree_size: size, audit_path: audit },
+      sth,
+      consistency: [],
+      timestamps: this.bundle.timestamped ? [{ sth_tree_size: size, tsa: 'fake-tsa', token: 'AAAA', chain: [] }] : [],
+      anchors:
+        this.bundle.anchor === 'none'
+          ? []
+          : [{ kind: 'opentimestamps', region_head: { leaf_input: head, leaf_hash: headHash, inclusion: { index: 0, tree_size: 1, audit_path: [] }, region_root: headHash }, ots: 'AAAA', bitcoin_block_height: 0, status: this.bundle.anchor }],
+      keys: {
+        a_log_keys: [{ key_id: this.aSigner.keyId, alg: 'Ed25519', public_key: toB64url(this.aSigner.publicKey) }],
+        agent_key: { key_id: e.submission_sig.key_id, alg: 'Ed25519', public_key: toB64url(this.agents.get(this.keyOwner.get(e.submission_sig.key_id)!)!.keys.get(e.submission_sig.key_id)!.pk) },
+      },
+    };
   }
 
   private async signedSth(log_id: string, log: Log, size: number): Promise<Sth> {

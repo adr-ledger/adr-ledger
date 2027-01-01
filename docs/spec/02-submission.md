@@ -44,6 +44,7 @@ ADR Ledger 依下列順序檢查，第一個失敗即回應，**不寫入任何�
 | 8 | Ed25519 簽章驗證通過 | 422 | `bad_signature` |
 | 8a | （v0.1.2；v0.1.4 定稿修訂）當事人標籤與登記相符：`vendor_id` 若有，必須等於租戶登記之 `vendor_id`（租戶未登記廠商者不收任何 `vendor_id`）；代理人登記有 `serves_party_id` 者，對應欄位（`dp_…`→`deployer_id`、`vd_…`→`vendor_id`）**若有，必須為同一代碼**；**缺漏者照收**，並由 ADR Ledger 依代理人登記推定（見下「推定」），不改動簽章紀錄；代理人未登記服務對象而租戶登記有 `deployer_id` 者，`deployer_id` 若有必須等於之 | 422 | `party_tag_mismatch`（只在標了**不符**之代碼時；附 `details.problems[]`） |
 | 8b | （v0.1.9，E1 原文強制加密託管；06-escrow §7.3）信封可另帶 `escrow`（`adr-escrow/3`）與 `escrow_sha256`，兩者同進同出。服務 `ADRL_ESCROW_CUSTODY=required` 且租戶非 `hash_only` 而未帶 → `escrow_required`；只帶一個或形狀不符 → `schema_invalid`；`escrow_sha256` ≠ SHA-256(JCS(escrow)) → `escrow_hash_mismatch`；header 之租戶／代理人／`record_hash` 與紀錄不同 → `escrow_mismatch`；`release*` 包裝不是封給現行登記之 ADR Ledger 層／保管方層金鑰 → `escrow_layer_key_unknown`。通過者與日誌項目同一交易寫入 | 422 | 如左 |
+| 8c | （v0.1.19，免費開發者層；06-escrow §7.17.3，只適用 `basis = free_developer_tier` 之 `hash_only` 租戶）已停收 → `intake_suspended`（403）；帶 `escrow`／`escrow_sha256` → `escrow_not_offered`（422，不寫入）；每分鐘超過 `ADRL_FREE_TIER_RATE_PER_MIN` → `rate_limited`（429，`Retry-After`） | 403／422／429 | 如左 |
 | 9 | 同租戶日誌已有相同 `record_hash`：送件紀錄與簽章逐位元相同→**回原收據**（HTTP 200）；不同→ | 409 | `record_hash_conflict` |
 | 10 | 寫入（交易）失敗、資料庫不可用 | 503 | `unavailable`（附 `Retry-After`） |
 

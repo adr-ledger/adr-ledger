@@ -2,6 +2,8 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
     "rootDir": "../..",
     "paths": { "@adr-ledger/core": ["../../packages/core/src/index.ts"] },
     "allowImportingTsExtensions": true

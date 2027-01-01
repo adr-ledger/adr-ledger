@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 
 from .errors import StoreWriteError
+from .proof_backfill import PROOF_SCHEMA  # v0.1.17: proof_bundles table (same as the TS SDK)
 
 STORE_FORMAT = "adr-ledger-store/1"
 
@@ -146,6 +147,7 @@ class OriginalStore:
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.executescript(SCHEMA)
+            self.db.executescript(PROOF_SCHEMA)
             fmt = self.get_meta("format")
             if fmt is None:
                 self.set_meta("format", STORE_FORMAT)

@@ -33,3 +33,5 @@ export {
 export { verifyReceiptAgainst } from './receipt.js';
 export { assembleFullRecord, buildSubmission, plaintextFields } from './record.js';
 export type * from './types.js';
+// A7（v0.1.19，spec 01 §9）遮蔽選項
+export { applyRedaction, redactionManifestHash, REDACTION_FORMAT, DEFAULT_REDACTION_REPLACEMENT, type RedactionOptions, type RedactionManifest } from './redaction.js';

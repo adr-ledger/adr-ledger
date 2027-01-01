@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 mkdirSync(root + 'dist', { recursive: true });
+// 歸因報告 HTML 抬頭之字標：brand/svg 原檔逐字（src/brand.ts）
+const lockupUri = 'data:image/svg+xml,' + encodeURIComponent(readFileSync(root + '../../brand/svg/adr-ledger-lockup.svg', 'utf8').trim());
+const define = { __ADRL_LOCKUP_URI__: JSON.stringify(lockupUri) };
 
 await build({
   entryPoints: [root + 'src/cli.ts'],
@@ -17,6 +20,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
+  define,
   legalComments: 'inline',
   logLevel: 'warning',
 });
@@ -27,6 +31,7 @@ const web = await build({
   platform: 'browser',
   format: 'iife',
   target: 'es2022',
+  define,
   minify: true,
   write: false,
   legalComments: 'inline',

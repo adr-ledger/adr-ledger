@@ -14,6 +14,9 @@ import { runOpenAIAgent } from '../openai-agents/agent.js';
 import { runLangGraphAgent } from '../langgraph/agent.js';
 import { reconcileReport, runMcpAgent } from '../mcp/agent.js';
 import { runBookingAgent } from '../confirm-booking/agent.js';
+import { POLICIES as LC_POLICIES, runLangChainPlugin } from '../langchain-plugin/agent.js';
+import { runVercelAiAgent } from '../vercel-ai/agent.js';
+import { AdrLedgerCallbackHandler } from '../../integrations/langchain/src/index.js';
 
 // ------------------------------------------------------------------ no external network
 const outbound: string[] = [];
@@ -159,6 +162,9 @@ try {
     ['anthropic-tool-use', runAnthropicAgent],
     ['openai-agents', runOpenAIAgent],
     ['langgraph', runLangGraphAgent],
+    // 外掛（integrations/）：@adr-ledger/langchain 工具包裝、@adr-ledger/vercel-ai
+    ['langchain-plugin（wrapTools）', ((cfg, store, opts) => runLangChainPlugin(cfg, store, opts, 'wrapper')) as Runner],
+    ['vercel-ai（withAdrLedger）', runVercelAiAgent as unknown as Runner],
   ];
   for (const [name, runner] of frameworks) {
     await test(name, async () => {
@@ -173,6 +179,51 @@ try {
     });
     await test(`${name}（fail-closed）`, () => failClosed(name, runner as any));
   }
+
+  // ---------------------------------------------------------------- @adr-ledger/langchain callback handler（只觀察、不能擋）
+  await test('langchain-plugin（callback）', async () => {
+    const { cfg, dir } = await fresh('lc-callback');
+    const r = await runLangChainPlugin(cfg, join(dir, 'agent.sqlite'), {}, 'callback');
+    try {
+      const handles = [r.log.config!, ...r.log.tools.flatMap((t) => [t.intent!, t.result!])];
+      check(r.log.tools.length === 2 && handles.every((h) => h?.status === 'submitted' && Number.isInteger(h.seq)), 'langchain-plugin（callback）：config＋2 工具 × intent／result 全部 submitted', JSON.stringify(handles.map((h) => [h?.status, h?.seq])));
+      const intents = r.log.tools.map((t) => r.client.exportOriginal(t.intent!.record_hash).record as Record<string, unknown>);
+      check(JSON.stringify(intents.map((x) => x.trace_id)) === JSON.stringify(['lc_call_01', 'lc_call_02']) && intents[1]!.amount === '500', 'langchain-plugin（callback）：trace_id＝tool_call id、付款 intent 帶 amount', JSON.stringify(intents.map((x) => [x.trace_id, x.amount])));
+      check(r.shop.calls.length === 2 && r.shop.calls.every((c) => c.headers['X-Attest-Seq'] === undefined), 'langchain-plugin（callback）：工具照常執行，但拿不到收據標頭（商店 API 無 X-Attest-Seq）', JSON.stringify(r.shop.calls.map((c) => c.headers)));
+      check(r.handler!.errors.length === 0 && r.finalText.includes('500 元購物金'), 'langchain-plugin（callback）：handler 無錯誤、模型最後回覆', r.finalText);
+      await verifyRun('langchain-plugin（callback）', cfg, r.client, r.log.records(), dir);
+      let msg = '';
+      try {
+        new AdrLedgerCallbackHandler(r.client, { ...LC_POLICIES, x: { ...LC_POLICIES.issue_store_credit!, action_class: 'delete' } });
+      } catch (e) {
+        msg = (e as Error).message;
+      }
+      check(msg.includes('cannot block') && msg.includes('delete'), 'langchain-plugin（callback）：所列工具有 fail-closed 類別 → 建構時報錯（提示改用 wrapTools）', msg);
+    } finally {
+      await r.client.close();
+    }
+  });
+  await test('langchain-plugin（callback，ledger 停機）', async () => {
+    const { cfg, dir } = await fresh('lc-callback-down');
+    const store = join(dir, 'agent.sqlite');
+    const r = await runLangChainPlugin(cfg, store, { fetch: unreachableFetch, ledgerKeys: cfg.ledgerKeys }, 'callback');
+    const depth = r.client.queueDepth();
+    await r.client.close();
+    check(
+      r.shop.calls.map((c) => c.tool).join(',') === 'lookup_order,issue_store_credit' && r.log.tools.every((t) => t.intent?.status === 'queued') && r.finalText.includes('已為您發放'),
+      'langchain-plugin（callback，ledger 停機）：只觀察、擋不下——付款照樣執行，intent／result 入佇列',
+      JSON.stringify([r.shop.calls.map((c) => c.tool), r.log.tools.map((t) => t.intent?.status)]),
+    );
+    const c2 = await openClient(cfg, store, { failPolicy: { payment: 'open' } });
+    try {
+      const rep = await c2.flush();
+      const files = await exportForVerifier(cfg, c2, r.log.records(), join(dir, 'out'));
+      const v = verify(files);
+      check(depth >= 5 && c2.queueDepth() === 0 && rep.sent >= 5 && v.code === 0 && v.verdict === 'consistent', `langchain-plugin（callback，恢復後）：佇列 ${depth} 筆補送、驗證器「一致」`, `${JSON.stringify(rep)} exit ${v.code} ${v.verdict}`);
+    } finally {
+      await c2.close();
+    }
+  });
 
   // ---------------------------------------------------------------- v0.1.8 上游請求編號（Anthropic 範例）
   await test('anthropic-tool-use（上游請求編號）', async () => {
@@ -313,6 +364,19 @@ try {
       const files = ['00-config', '01-lookup_order-intent', '01-lookup_order-result', '02-issue_store_credit-intent', '02-issue_store_credit-result'].flatMap((n) => [join(out, `${n}.original.json`), join(out, `${n}.bundle.json`)]);
       const v = verify(files);
       check(v.code === 0 && v.verdict === 'consistent', 'python-anthropic：驗證器「一致」exit 0', `exit ${v.code} ${v.verdict}`);
+    });
+  }
+
+  // ---------------------------------------------------------------- Python：adr-ledger-langchain（pytest，假 ledger；需要裝了 langchain-core 的 venv）
+  const PYLC = process.env.ADRL_LANGCHAIN_PYTHON ?? join(homedir(), '.cache/adr-ledger/venv-langchain/bin/python');
+  const hasLc = existsSync(PYLC) && spawnSync(PYLC, ['-c', 'import langchain_core, cryptography, pytest'], { encoding: 'utf8' }).status === 0;
+  if (!hasLc) {
+    console.log(`SKIP python langchain-plugin：找不到裝了 langchain-core＋pytest 的 Python（${PYLC}；設 ADRL_LANGCHAIN_PYTHON，見 integrations/langchain/python/README.md）`);
+  } else {
+    await test('python langchain-plugin', async () => {
+      const p = await run(PYLC, ['-m', 'pytest', '-q', '-p', 'no:cacheprovider', join(ROOT, 'integrations/langchain/python/tests')], { cwd: ROOT });
+      const m = p.stdout.match(/(\d+) passed/);
+      check(p.status === 0 && !!m && Number(m[1]) >= 6 && !/failed|error/.test(p.stdout.split('\n').pop() ?? ''), `python langchain-plugin：pytest ${m?.[1] ?? 0} 項通過（包裝會擋、callback 只觀察、非同步工具）`, `exit ${p.status}\n${p.stdout.slice(-1500)}${p.stderr.slice(-800)}`);
     });
   }
 

@@ -62,6 +62,8 @@ import { crossChecks, parseMirror, type RegionRootClaim, type SthNode } from './
 import { verifyCertificateDoc, type CertificateReport } from './certificate.js';
 import { certificateVersions, type CertificateVersion } from './versions.js';
 import { confirmationChecks, upstreamIds, type UpstreamId } from './confirmation.js';
+import { buildApportionment, type ApportionmentReport } from './apportionment.js';
+import { redactionListings, type RedactionListing } from './redaction.js';
 
 export const VERIFIER_NAME = 'adr-verify';
 export const VERIFIER_VERSION = '0.1.0';
@@ -126,7 +128,11 @@ export interface CaseReport {
   certificate_versions: CertificateVersion[];
   /** v0.1.8：通過檢查 1 之原文所載上游請求編號（provider_request_id／provider_response_id）；ADR Ledger 不向上游查證，不影響 verdict */
   upstream_ids: UpstreamId[];
+  /** v0.1.19（01 §8）：通過檢查 1 之原文所載遮蔽清單（只列出、不影響結論）。 */
+  redactions: RedactionListing[];
   ignored_inputs: Array<{ name: string; reason: string }>;
+  /** v0.1.18 歸因報告（規格 07-apportionment）：只在 VerifyOptions.apportionment 時產生；不影響 verdict */
+  apportionment?: ApportionmentReport;
 }
 
 export interface VerifyOptions {
@@ -143,6 +149,10 @@ export interface VerifyOptions {
   bitcoinNetwork?: BitcoinNetwork;
   /** 公開樹根鏡像快照（adrl-mirror/1 之 keys.json、sth/*.json 等），參與跨證明包比對 */
   mirror?: NamedJson[];
+  /** v0.1.18：另產生歸因報告（CaseReport.apportionment）；不影響 verdict */
+  apportionment?: boolean;
+  /** 歸因報告 generated.at 之時鐘（測試用） */
+  now?: () => Date;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -897,6 +907,7 @@ export async function verifyFiles(input: VerifyFilesInput, opts: VerifyOptions =
     } else if (k === 'certificate') certificates.push(f);
     else if (k === 'mirror') mirror.push(f);
     else if (k === 'escrow') ignored.push({ name: f.name, reason: '託管信封或釋出包：須以私鑰解密後才是原文包（CLI --escrow／--escrow-key；網頁「解密託管」）' });
+    else if (isObj(f.json) && isObj(f.json.payload) && f.json.payload.type === 'control_report') ignored.push({ name: f.name, reason: 'AI 控制報告（v0.1.16）：以 inspectControlReport 或 CLI 檢查 ADR 簽章與內容雜湊，不屬證據鏈驗證' });
     else if (isObj(f.json) && parseSchemaId(f.json.$id)) ignored.push({ name: f.name, reason: SCHEMA_FILE_NOTE(parseSchemaId(f.json.$id)!.legacy) });
     else if (f.duplicateKeys?.length) ignored.push({ name: f.name, reason: `無法辨識；且${DUPLICATE_KEY_PROBLEM(f.duplicateKeys)}` });
     else ignored.push({ name: f.name, reason: '無法辨識（不是證明包、原文包、完整紀錄、證明書或公開鏡像檔）' });
@@ -928,7 +939,7 @@ export async function verifyFiles(input: VerifyFilesInput, opts: VerifyOptions =
     seen.add(k);
     return true;
   });
-  return verifyPairs(pairInputs(originals, unique), { ...opts, mirror }, ignored, certs, versions);
+  return verifyPairs(pairInputs(originals, unique), { ...opts, mirror }, ignored, certs, versions, certificates, input.files.map((f) => f.name));
 }
 
 export async function verifyPairs(
@@ -937,6 +948,8 @@ export async function verifyPairs(
   ignored: Array<{ name: string; reason: string }> = [],
   certs: Awaited<ReturnType<typeof verifyCertificateDoc>>[] = [],
   versions: CertificateVersion[] = [],
+  certDocs: NamedJson[] = [],
+  inputNames: string[] = [],
 ): Promise<CaseReport> {
   const { ext, network } = resolveExternal(opts);
   const itemOpts: VerifyOptions = { ...opts, bitcoinNetwork: network };
@@ -977,7 +990,8 @@ export async function verifyPairs(
     if (!prev || rank[t.state] > rank[prev.state]) trustKeys.set(key, t);
   }
   const keys = [...trustKeys.values()];
-  return {
+  const comparison = compareSegments(ctxs);
+  const report: CaseReport = {
     verifier: {
       name: VERIFIER_NAME,
       version: VERIFIER_VERSION,
@@ -999,11 +1013,33 @@ export async function verifyPairs(
     },
     certificates: certReports,
     crosscheck: cross.checks,
-    comparison: compareSegments(ctxs),
+    comparison,
     certificate_versions: versions,
     upstream_ids: upstreamIds(ctxs),
+    redactions: redactionListings(ctxs),
     ignored_inputs: ignored,
   };
+  if (opts.apportionment) {
+    report.apportionment = buildApportionment({
+      items: ctxs.map((x) => ({ recordVerified: x.recordVerified, ...(x.full ? { full: x.full } : {}), ...(x.sub ? { sub: x.sub } : {}), ...(x.entry ? { entry: x.entry } : {}), checks: x.report.checks })),
+      chain,
+      comparison,
+      certificates: certs.map((c, i) => ({ doc: certDocs[i] ?? { name: c.report.file, json: null }, report: c.report })),
+      verification: {
+        verdict,
+        not_covered: notCovered,
+        strict: !!opts.strict,
+        bitcoin_network: report.verifier.bitcoin_network,
+        demo: report.trust.demo,
+        a_key_fingerprints: [...new Set(report.a_key_fingerprints.map((k) => k.fingerprint))].sort(),
+      },
+      spec: SPEC_ID,
+      verifier: { name: VERIFIER_NAME, version: VERIFIER_VERSION },
+      inputs: inputNames,
+      ...(opts.now ? { now: opts.now } : {}),
+    });
+  }
+  return report;
 }
 
 export const EXIT_CODE: Record<Verdict, number> = { consistent: 0, inconsistent: 1, unverifiable: 2 };

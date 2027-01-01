@@ -14,6 +14,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, statSync } from 
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { StoreWriteError } from './errors.js';
+import type { ProofRow } from './proof-backfill.js';
 
 export const STORE_FORMAT = 'adr-ledger-store/1';
 
@@ -62,6 +63,32 @@ CREATE TABLE IF NOT EXISTS custody_envelopes (
   created_at     TEXT NOT NULL
 );
 `;
+
+/**
+ * v0.1.17 (spec 04 §4) proof backfill: one row per submitted record the backfill has looked at. Added table; store format
+ * string unchanged (older SDKs ignore it). `bundle` is the proof bundle (spec 04 §2, JSON text) once one was fetched and
+ * verified locally; NULL while every attempt failed. Same table in the Python SDK (sdks/python/src/adr_ledger/store.py).
+ */
+export const PROOF_SCHEMA = `
+CREATE TABLE IF NOT EXISTS proof_bundles (
+  record_hash    TEXT PRIMARY KEY,
+  log_id         TEXT NOT NULL,
+  seq            INTEGER NOT NULL,
+  bundle         TEXT,
+  source         TEXT CHECK (source IS NULL OR source IN ('bundle','inclusion')),
+  sth_tree_size  INTEGER,
+  timestamped    INTEGER NOT NULL DEFAULT 0,
+  anchor_status  TEXT,
+  fetched_at     TEXT,
+  checked_at     TEXT NOT NULL,
+  attempts       INTEGER NOT NULL DEFAULT 0,
+  last_error     TEXT
+);
+`;
+
+/** Failed fetches of one record are retried at most this many times (then left alone; the record is still exportable). */
+export const PROOF_MAX_ATTEMPTS = 30;
+
 
 export interface StoredRecord {
   local_id: number;
@@ -145,6 +172,7 @@ export class OriginalStore {
       this.db = new DatabaseSync(path);
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
       this.db.exec(SCHEMA);
+      this.db.exec(PROOF_SCHEMA);
       const fmt = this.getMeta('format');
       if (fmt === null) this.setMeta('format', STORE_FORMAT);
       else if (fmt !== STORE_FORMAT) throw new Error(`unsupported store format ${fmt}`);
@@ -366,6 +394,55 @@ export class OriginalStore {
   escrowItem(recordHash: string): EscrowItemRow | null {
     const r = this.db.prepare('SELECT * FROM escrow_items WHERE record_hash = ?').get(recordHash) as EscrowItemRow | undefined;
     return r ? { ...r, attempts: Number(r.attempts) } : null;
+  }
+
+  // ---------------------------------------------------------------- v0.1.17 proof backfill (added)
+
+  proofCandidates(agentId: string, cutoff: string, upgradeSince: string, afterLocalId: number, limit: number): StoredRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT r.record_hash AS rh FROM records r LEFT JOIN proof_bundles p ON p.record_hash = r.record_hash
+         WHERE r.agent_id = ? AND r.local_id > ? AND r.status = 'submitted' AND r.receipt IS NOT NULL
+           AND (p.record_hash IS NULL
+             OR (p.checked_at < ? AND p.bundle IS NULL AND p.attempts < ?)
+             OR (p.checked_at < ? AND p.bundle IS NOT NULL AND COALESCE(p.anchor_status, '') <> 'confirmed' AND r.submitted_at >= ?))
+         ORDER BY r.local_id LIMIT ?`,
+      )
+      .all(agentId, afterLocalId, cutoff, PROOF_MAX_ATTEMPTS, cutoff, upgradeSince, limit) as Array<{ rh: string }>;
+    return rows.map(({ rh }) => this.get(rh)!);
+  }
+
+  proofRow(recordHash: string): ProofRow | null {
+    const r = this.db.prepare('SELECT * FROM proof_bundles WHERE record_hash = ?').get(recordHash) as ProofRow | undefined;
+    if (!r) return null;
+    return { ...r, seq: Number(r.seq), sth_tree_size: r.sth_tree_size === null ? null : Number(r.sth_tree_size), timestamped: Number(r.timestamped), attempts: Number(r.attempts) };
+  }
+
+  putProof(row: Omit<ProofRow, 'attempts' | 'last_error'>): void {
+    this.db
+      .prepare(
+        `INSERT INTO proof_bundles(record_hash, log_id, seq, bundle, source, sth_tree_size, timestamped, anchor_status, fetched_at, checked_at, attempts, last_error)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)
+         ON CONFLICT(record_hash) DO UPDATE SET bundle = excluded.bundle, source = excluded.source, sth_tree_size = excluded.sth_tree_size,
+           timestamped = excluded.timestamped, anchor_status = excluded.anchor_status, fetched_at = excluded.fetched_at,
+           checked_at = excluded.checked_at, attempts = 0, last_error = NULL`,
+      )
+      .run(row.record_hash, row.log_id, row.seq, row.bundle, row.source, row.sth_tree_size, row.timestamped, row.anchor_status, row.fetched_at, row.checked_at);
+  }
+
+  /** A failed attempt: the stored bundle (if any) is kept; only checked_at / attempts / last_error change. */
+  noteProofFailure(recordHash: string, logId: string, seq: number, at: string, error: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO proof_bundles(record_hash, log_id, seq, checked_at, attempts, last_error) VALUES (?, ?, ?, ?, 1, ?)
+         ON CONFLICT(record_hash) DO UPDATE SET checked_at = excluded.checked_at, attempts = proof_bundles.attempts + 1, last_error = excluded.last_error`,
+      )
+      .run(recordHash, logId, seq, at, error);
+  }
+
+  /** Marks a stored bundle as looked at (nothing better available yet). */
+  touchProof(recordHash: string, at: string): void {
+    this.db.prepare('UPDATE proof_bundles SET checked_at = ? WHERE record_hash = ?').run(at, recordHash);
   }
 
   get isOpen(): boolean {

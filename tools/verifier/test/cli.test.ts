@@ -36,6 +36,33 @@ describe('adr-verify CLI', () => {
     expect(r.stdout).toContain('未驗（主網須自備區塊頭） 比特幣錨定');
     expect(r.stdout).not.toContain('regtest 示範');
   });
+  it('--apportionment：歸因報告（文字、--json、--apportionment-out 三檔、--lang en）；結束碼同驗證結論', () => {
+    const t = run(...demo, '--apportionment');
+    expect(t.status).toBe(0);
+    expect(t.stdout).toContain('歸因報告（adr-apportionment/1）');
+    expect(t.stdout).toContain('四格：保戶設錯=無法判定、廠商未載入新設定=無法判定、AI 偏離=是、人為核可=否');
+    expect(t.stdout).toContain('結論：（留白）分攤由保險人依保單規則決定。');
+    const j = run(...demo, '--apportionment', '--json');
+    const rep = JSON.parse(j.stdout);
+    expect(rep.type).toBe('apportionment_report');
+    expect(rep.content.conclusion).toBeNull();
+    expect(rep.content.rows[0].cells.map((c: { state: string }) => c.state)).toEqual(['undeterminable', 'undeterminable', 'shown', 'not_shown']);
+    const dir = mkdtempSync(join(tmpdir(), 'adrv-ap-'));
+    try {
+      const o = run(...demo, '--apportionment-out', dir, '--lang', 'en');
+      expect(o.status).toBe(0);
+      expect(o.stdout).toContain('Apportionment Report (adr-apportionment/1)');
+      expect(JSON.parse(readFileSync(join(dir, 'apportionment.json'), 'utf8')).content_hash).toBe(rep.content_hash);
+      expect(readFileSync(join(dir, 'apportionment.zh.html'), 'utf8')).toContain('分攤由保險人依保單規則決定');
+      expect(readFileSync(join(dir, 'apportionment.en.html'), 'utf8')).toContain('decided by the insurer under the policy rules');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    const tampered = run(...demo.map((f) => (f.endsWith('intent.original.json') ? 'examples/tampered/intent.original.json' : f)), '--apportionment');
+    expect(tampered.status).toBe(1);
+    expect(tampered.stdout).toContain('驗證結論：不一致');
+    expect(run(...demo, '--apportionment', '--lang', 'fr').status).toBe(64);
+  });
   it('原文改一字 → 不一致，exit 1', () => {
     const r = run(...demo.map((f) => (f.endsWith('intent.original.json') ? 'examples/tampered/intent.original.json' : f)));
     expect(r.status).toBe(1);

@@ -1,0 +1,28 @@
+{
+  "name": "@adr-ledger/vercel-ai",
+  "version": "0.1.0-preview.1",
+  "description": "ADR Ledger for the Vercel AI SDK (ai): wraps tool execute to record intent/result around each tool call (fail-closed aware, toolCallId as trace_id)",
+  "keywords": ["adr-ledger", "vercel", "ai-sdk", "ai-agent", "audit", "evidence", "tool-use"],
+  "license": "Apache-2.0",
+  "author": "ADR Ledger",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "!dist/**/*.map", "README.md", "LICENSE"],
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "@adr-ledger/sdk": "0.1.0-preview.2",
+    "ai": ">=5 <8"
+  },
+  "peerDependenciesMeta": {
+    "ai": { "optional": true }
+  }
+}

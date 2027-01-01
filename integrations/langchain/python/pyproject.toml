@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adr-ledger-langchain"
+version = "0.1.0rc0"
+description = "ADR Ledger for LangChain (Python): tool wrapper recording intent/result around each tool call (fail-closed aware) and an observe-only callback handler"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "ADR Ledger" }]
+keywords = ["adr-ledger", "langchain", "ai-agent", "audit", "evidence", "tool-use"]
+dependencies = ["adr-ledger-sdk>=0.1.0rc0,<0.2", "langchain-core>=1,<2"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+adr_ledger_langchain = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

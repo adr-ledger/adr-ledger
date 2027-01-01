@@ -45,7 +45,10 @@ from .confirm import (
 from .upstream import provider_request_ids, with_provider_ids
 from .escrow import EscrowError, escrow_key_id, generate_escrow_key_pair, open_escrow, seal_escrow, seal_escrow_padded
 
+from .redaction import REDACTION_FORMAT, apply_redaction, redaction_manifest_hash
+
 __all__ = [
+    "REDACTION_FORMAT", "apply_redaction", "redaction_manifest_hash",
     "LedgerClient", "RecordHandle", "FlushReport", "DEFAULT_FAIL_POLICY", "SDK_VERSION", "effective_fail_policy",
     "Ed25519Signer", "compute_record_hash", "content_hash", "derive_field_key", "derive_salt", "new_record_secret",
     "sign_object", "signing_input", "verify_object", "canonicalize", "canonicalize_to_string", "coerce_numbers",

@@ -1,3 +1,4 @@
+import type { RedactionOptions } from './redaction.js';
 // Public types of the TypeScript SDK (frozen interface, see sdks/README.md).
 
 import type { Receipt, Region, Signer } from '@adr-ledger/core';
@@ -204,7 +205,11 @@ export interface LedgerEvent {
     // destroyOriginals(): the local originals were overwritten (v0.1.11: local copy only; the escrowed copy is not affected)
     | 'originals_destroyed'
     // v0.1.12: destroyOriginals() could not ask ADR Ledger about dispute holds and deleted anyway (destroyOriginalsHoldCheck 'fail_open')
-    | 'hold_check_skipped';
+    | 'hold_check_skipped'
+    // v0.1.17 proof backfill (spec 04 §4; background, never thrown into the main flow): a proof bundle was stored / upgraded
+    | 'proof_backfilled'
+    // v0.1.17: a backfill pass or one record's fetch failed (logged only; recording is not affected)
+    | 'proof_backfill_error';
   record_hash?: string;
   detail?: string;
   /** Set on events that need operator attention ('high' for escrow_conflict_mismatch). */
@@ -263,6 +268,12 @@ export interface LedgerClientOptions {
   custody?: CustodyOptions;
   /** 平台模式：config 紀錄保留平台請求／回應原文於 ext.platform_request／platform_response（預設 true；只在本地原文庫）。 */
   includeRawPlatformPayload?: boolean;
+  /**
+   * A7（v0.1.19，spec 01 §9）遮蔽選項（建議用於只存指紋之免費開發者層）：intent／result／incident_notice 之雜湊欄位中，
+   * 符合規則之值在算指紋前換成固定字串；遮蔽清單寫入雜湊欄位 redaction_manifest（＋redaction_manifest_hash），驗證器照列。
+   * 被遮蔽之原值不進本地原文庫、不進託管，之後無法還原。預設不遮蔽。
+   */
+  redaction?: RedactionOptions;
   onEvent?: (e: LedgerEvent) => void;
   /**
    * RETIRED in v0.1.12 (spec 06-escrow §7.13.1): 原文加密託管 original escrow (adr-escrow/1, /2 — background upload to a
@@ -277,6 +288,15 @@ export interface LedgerClientOptions {
    * 'fail_closed' (default) refuses to delete; 'fail_open' deletes anyway and emits a 'hold_check_skipped' event.
    */
   destroyOriginalsHoldCheck?: 'fail_closed' | 'fail_open';
+  /**
+   * v0.1.17 (spec 04 §4, added 2027-01-01): background proof backfill — fetch the complete proof bundle (inclusion proof,
+   * STH, RFC 3161 timestamps, OpenTimestamps with region_head) of every submitted record that has none locally yet, verify
+   * it locally and keep it in the local store, so the fingerprint layer stays verifiable offline even if ADR Ledger is gone.
+   * Read-only; runs outside the recording lock, never touches the send / fail-closed path, never throws (failures are
+   * logged as 'proof_backfill_error' events). Default: on (daily); `false` turns it off. Stores without proof support
+   * (e.g. a custom store backend) disable it silently.
+   */
+  proofBackfill?: boolean | ProofBackfillOptions;
   /** Injectable fetch (tests, proxies). */
   fetch?: typeof fetch;
   /** Injectable clock (tests). */
@@ -295,6 +315,52 @@ export interface TestHooks {
   custodyRng?: () => import('@adr-ledger/core').EscrowCustodyTestRng;
 }
 
+/** v0.1.17 proof backfill settings (spec 04 §4). All optional. */
+export interface ProofBackfillOptions {
+  /** Run every this many ms (default 86_400_000 = once a day; 0 = no timer, call backfillProofs() yourself). */
+  intervalMs?: number;
+  /** First run this long after open (default 60_000; 0 = no first run). */
+  initialDelayMs?: number;
+  /** Also poll the tenant's latest STH this often and run when it grew (default 0 = off; e.g. 600_000). */
+  sthPollMs?: number;
+  /** Records read from the local store per page (default 100); a pass pages through every candidate. */
+  batchSize?: number;
+  /** At most this many records per pass (default 5000); the rest wait for the next pass. */
+  maxPerPass?: number;
+  /** Keep re-fetching a stored bundle whose OpenTimestamps anchor is not yet confirmed, for this many days after submission (default 14). */
+  upgradeWindowDays?: number;
+}
+
+/** v0.1.17: result of one proof backfill pass. */
+export interface ProofBackfillReport {
+  /** Records looked at in this pass. */
+  checked: number;
+  /** Bundles stored for the first time. */
+  stored: number;
+  /** Stored bundles replaced by a more complete one (timestamp / anchor added or anchor confirmed). */
+  upgraded: number;
+  /** Not yet covered by an STH (within the MMD) — retried in a later pass. */
+  not_yet_covered: number;
+  /** Fetch or local verification failed (details in 'proof_backfill_error' events and proofBackfillStatus()). */
+  failed: number;
+  /** Why the pass did not run (or stopped early); null when it ran to the end. */
+  skipped_reason: null | 'disabled' | 'store_unsupported' | 'closed' | 'ledger_unavailable' | 'unauthorized';
+}
+
+/** v0.1.17: local backfill state of one record (proofBackfillStatus). */
+export interface ProofBackfillStatus {
+  record_hash: string;
+  /** bundle = GET …/proof/bundle (complete); inclusion = older service, inclusion proof + STH only; null = nothing stored yet. */
+  source: 'bundle' | 'inclusion' | null;
+  sth_tree_size: number | null;
+  timestamped: boolean;
+  anchor_status: null | 'pending' | 'bitcoin_unconfirmed' | 'confirmed';
+  fetched_at: string | null;
+  checked_at: string;
+  attempts: number;
+  last_error: string | null;
+}
+
 export interface OriginalBundle {
   spec: 'adr-ledger/0.1';
   type: 'original';
@@ -311,6 +377,8 @@ export interface EvidencePackage {
   envelope: { record: Record<string, unknown>; signature: { key_id: string; alg: 'Ed25519'; value: string } };
   receipt: Receipt | null;
   agent_key: { key_id: string; alg: 'Ed25519'; public_key: string };
+  /** v0.1.17: the proof bundle kept by the backfill (spec 04 §4), when one is stored. */
+  proof_bundle?: Record<string, unknown>;
 }
 
 export interface FlushReport {

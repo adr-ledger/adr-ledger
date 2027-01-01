@@ -90,7 +90,23 @@ try {
     check((await page.locator('#files li').count()) === 6, `[${tag}] 檔案清單 6 筆`);
     check((await page.locator('[data-item="chain"] li[data-status="pass"]').count()) === 3, `[${tag}] 串接 3 項通過`);
     check((await page.locator('li[data-check^="4.tsa"][data-status="unverified"]').count()) === 3, `[${tag}] 時戳 3 筆皆標未驗`);
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // v0.1.18 歸因報告：四格事實＋匯出（示範 intent 金額超出載入設定上限 → AI 偏離＝是；未附部署者設定 → 廠商未載入＝無法判定）
+    check((await page.locator('[data-item="apportionment"] [data-apportionment-row]').count()) === 1, `[${tag}] 歸因報告 1 列`);
+    check((await page.getAttribute('[data-item="apportionment"] [data-cell="output_deviation"]', 'data-state')) === 'shown', `[${tag}] 歸因報告：AI 偏離＝紀錄顯示`);
+    check((await page.getAttribute('[data-item="apportionment"] [data-cell="stale_config"]', 'data-state')) === 'undeterminable', `[${tag}] 歸因報告：廠商未載入新設定＝無法判定（未附部署者設定）`);
+    if (tag === 'desktop') {
+      // 信任指紋欄仍有焦點：第一次點擊會先觸發 blur→change→重新驗證、重繪結果區，點擊落空。先移開焦點、等重繪完成
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.waitForTimeout(500);
+      for (const [id, want] of [['#ap-json', '"adr-apportionment/1"'], ['#ap-html-zh', '分攤由保險人依保單規則決定'], ['#ap-html-en', 'decided by the insurer under the policy rules']]) {
+        const [dl] = await Promise.all([page.waitForEvent('download'), page.click(id)]);
+        const p = await dl.path();
+        const txt = p ? readFileSync(p, 'utf8') : '';
+        check(txt.includes(want), `[${tag}] 歸因報告匯出 ${id} 含「${want}」`);
+        if (id !== '#ap-json') check(txt.includes('data:image/svg+xml') && !/https?:\/\//.test(txt.replace(/xmlns(:\w+)?="http:\/\/www\.w3\.org\/[^"]*"/g, '').replace(/http%3A%2F%2Fwww\.w3\.org[^"'\s)]*/g, '')), `[${tag}] 歸因報告 HTML ${id} 內嵌字標、無外部資源`);
+      }
+    }
+    const overflow =await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(overflow <= 0, `[${tag}] 無水平捲動（溢出 ${overflow}px）`);
     await page.screenshot({ path: shots + `02-consistent-${tag}.png`, fullPage: true });
 

@@ -13,3 +13,4 @@ export * from './escrow.js';
 export * from './certificate.js';
 export * from './confirmation.js';
 export * from './escrow-custody.js';
+export * from './control-report.js';

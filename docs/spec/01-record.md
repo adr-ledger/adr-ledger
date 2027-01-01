@@ -207,3 +207,15 @@ confirmationBinding(r)  = { action_class, tool_name, endpoint?, amount?, currenc
 - ADR Ledger 不收明文。驗證器於原文通過檢查 1 時列出（報告 `upstream_ids`，不影響結論）。
 - **ADR Ledger 不向上游查證**此編號，只固定「此編號不晚於收件時間（及其後之時戳／錨定時間）已被記錄、事後無法替換」；出事時持有人持編號向上游調閱其紀錄交叉比對。
 - SDK：`providerRequestIds(response)`／`provider_request_ids(response)` 擷取；`recordedAction`／`requireConfirmation` 之 `providerResponse`／`provider_response` 選項自動記入 intent（intent 已自行給值者不覆蓋）。
+
+## 9. 送件前遮蔽清單（v0.1.19 增補，A7；SDK 選項，預設關閉）
+
+建議用於只存指紋之免費開發者層（06-escrow §7.17）：ADR Ledger 不託管原文、原文由客戶自行保存；遮蔽讓本地原文在算指紋前就不含指定之個資，之後交出原文也不含。與託管互不干擾（可保層亦可使用，被遮蔽之原值不進託管）。
+
+- 選項：TS `redaction: {rules, replacement?}`、Python `redaction={"rules": [...], "replacement": ...}`。只作用於 intent／result／incident_notice 之**雜湊欄位**（明文分類欄位不動）。
+- 規則：以點分隔之路徑；`*` 配對物件任一鍵或陣列任一元素；鍵含點者不支援；不得指向 `redaction_manifest*`。配對到之值（任何型別）整個換成 `replacement`（預設 `"[REDACTED]"`）；已換掉之父節點下之子路徑不重複列。
+- 摘要雜湊以遮蔽後之值重算：`ext.input_summary` 被遮蔽（含其下任一路徑）→ `input_summary_hash`；`ext.result_payload` → `result_payload_hash`。
+- 新雜湊欄位（雜湊欄位不受 schema 強制，ADR Ledger 看不到）：`redaction_manifest = {format: "adr-redaction/1", replacement, rules, redacted}`（`redacted` 為實際被換掉之路徑，每條為字串陣列，依其 JCS 之 UTF-8 位元組排序）；`redaction_manifest_hash = SHA-256(JCS(redaction_manifest))`（小寫 hex）。有設定即寫入（未配對到任何欄位時 `redacted` 為空陣列，仍載明所用規則）。
+- 驗證器：對通過檢查 1 之原文照列遮蔽清單與清單雜湊是否相符（`redactions[]`；CLI「■ 遮蔽清單」、網頁同名卡片）；不是檢查、不影響結論。
+- 跨語言向量：`sdks/testdata/redaction.json`（TS 產生，Python 逐位元一致）。
+- `record_hash` 公式、紀錄 schema、送件信封皆不變；未設定者之紀錄逐位元不變。

@@ -1,0 +1,2 @@
+# sdist: package sources, README, LICENSE only (tests need the monorepo fake ledger).
+prune tests

@@ -85,6 +85,21 @@ revocation log at `/keys/` (English `/en/keys/`; machine-readable `/keys/keys.js
   listed in `upstream_ids` so the holder can ask the model or platform provider for its logs. Neither ADR Ledger nor
   the verifier checks them with the provider; they only show the id was recorded no later than the receipt time.
 
+- **Apportionment report (spec v0.1.18, `docs/spec/07-apportionment.md`).** `--apportionment` prints, instead of the
+  verification report, a per-action fact table for claims and reinsurance readers (`--json` for the
+  `adr-apportionment/1` JSON, `--lang en` for English text, `--apportionment-out <dir>` to also write
+  `apportionment.json`, `apportionment.zh.html` and `apportionment.en.html`; the web page offers the same downloads and
+  the HTML prints to PDF). Scope is the records provided. For each intent it lists whether the loaded setting equals the
+  deployer's stored setting, whether the action was within the loaded (and the deployer's) authorization scope, whether a
+  human confirmed it (declaration plus the original's confirmation record) and whether anything was submitted late or
+  has gaps (late-submission flags, chain checks, the coverage statement of an attached certificate), mapped to four fact
+  cells: insured's own setting / vendor did not load the new setting / AI deviated / human approved. Cells read
+  Yes / No / Undeterminable / Contradicted with basis records and are not mutually exclusive; a missing record is always
+  "Undeterminable". The report states facts only: no liability finding, no percentages, and the conclusion field is
+  always blank (apportionment is decided by the insurer under the policy rules). It is not issued or signed by ADR
+  Ledger; `content` excludes file names and the generation time, so re-running on the same files yields the same
+  `content_hash`. Exit codes follow the verification verdict.
+
 ## License
 
 MIT (see LICENSE). The single-file builds also contain `@adr-ledger/core` (Apache-2.0) and `@noble/*` (MIT); see

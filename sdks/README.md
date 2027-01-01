@@ -329,3 +329,26 @@ IntentInput／ResultInput 新增雜湊欄位 `provider_request_id`、`provider_r
 - TS `lastError(recordHash)`：唯讀，回傳該筆最近一次送件錯誤（例 `"422 escrow_required"`、`"422 escrow_hash_mismatch"`；已送達者為 null）。供包裝層（MCP 攔截器）說明拒收原因；不改任何既有行為。
 - MCP 攔截器（`packages/mcp-interceptor`，第二寫入路徑）沿用同一 `LedgerClient`：`custody`、`includeRawInput` 欄位名稱、檢查與 `/3` 格式完全相同（`adrl-mcp-proxy` 設定檔 `ledger.custody`／`ledger.includeRawInput`）。攔截器沒有使用者輸入可取，呼叫端可在 MCP `_meta["dev.adr-ledger/input_summary"]` 帶原文，攔截器以 intent `input_summary` 交給 SDK，規則同上表。
 
+
+## 14. 證明包背景補齊（v0.1.17，2027-01-01；只新增，不改上列凍結介面）
+
+> 編號說明：§13 保留給 Cloudflare Workers 入口（`feat/sdk-workers-store` 分支，尚未併入 main）。
+
+規格：`docs/spec/04-proof-bundle.md` §4。目的：ADR Ledger 無預警中斷時，客戶手上每筆紀錄除收據外，另有已在本地驗過之 inclusion proof、STH、RFC 3161 時戳與比特幣錨定（`region_head`＋`.ots`），驗證器不連 ADR Ledger 即可驗到 L1／L2／L3。
+
+| TS | Python | 說明 |
+|---|---|---|
+| `proofBackfill?: boolean \| { intervalMs?, initialDelayMs?, sthPollMs?, batchSize?, maxPerPass?, upgradeWindowDays? }`（預設 **開**） | `proof_backfill=True` 或 `{"interval", "initial_delay", "sth_poll", "batch_size", "max_per_pass", "upgrade_window_days"}`（秒） | 預設每日一次（`86_400_000` ms／`86400` 秒）、開啟後 60 秒先跑一次、每輪依本地順序每頁 100 筆（`batchSize`）逐頁處理至多 5000 筆（`maxPerPass`，其餘下一輪）、未確認錨定者於送達後 14 日內持續升級；`sthPollMs`／`sth_poll` 預設 0（關），設定後每隔該時間查一次租戶最新 STH，變大即補一輪。`false` 關閉。負數或 `batchSize < 1` 拒絕啟動（`RecordInputError`） |
+| `backfillProofs()` → `ProofBackfillReport` | `backfill_proofs()` → dict | 手動跑一輪（例：cron、關機前）。**永不拋出**：`{checked, stored, upgraded, not_yet_covered, failed, skipped_reason}`；`skipped_reason`：`null`｜`disabled`｜`store_unsupported`｜`closed`｜`ledger_unavailable`｜`unauthorized` |
+| `storedProofBundle(recordHash)` | `stored_proof_bundle(record_hash)` | 本地保存之證明包（04 §2 格式，驗證器直接吃）；無則 null |
+| `proofBackfillStatus(recordHash)` | `proof_backfill_status(record_hash)` | `{source: 'bundle'\|'inclusion'\|null, sth_tree_size, timestamped, anchor_status, fetched_at, checked_at, attempts, last_error}` |
+| `exportEvidence` 另附 `proof_bundle`；`exportAll` 另寫 `<record_hash>.bundle.json` | 同 | 只在已有補齊結果時出現（新增欄位／檔案） |
+
+行為：
+- 取 `GET /v1/logs/{log_id}/proof/bundle?seq=`（v0.1.17 新端點，唯讀）；服務端較舊（404）則改取 inclusion proof＋STH（`source: 'inclusion'`），之後新端點可用時升級。未被 STH 涵蓋（MMD 內）計 `not_yet_covered`，不記失敗。
+- 存入前**本地先驗**：日誌項目與本地簽署之送件＋收據逐位元相同、葉雜湊、收據相同、STH 與各 consistency STH 以釘選之日誌金鑰驗章、inclusion 與 consistency 成立、`timestamps[]` 之樹大小在鏈上、`anchors[].region_head` 是本日誌鏈上某一版之 `log_head` 且其區域 inclusion 算到 `region_root`、`a_log_keys` 不與釘選金鑰衝突。RFC 3161 與 OTS 本身不在 SDK 驗（需 TSA 信任錨與比特幣區塊頭），交由驗證器。驗不過＝不存、記 `last_error`、發 `proof_backfill_error` 事件。
+- 與送件完全分離：不取記錄鎖（TS 不進 `locked()`；Python 用自己的 SQLite 連線與執行緒，不碰 `self._lock`，同已退役 EscrowWorker 之獨立連線規則），不影響 fail-closed 路徑與斷路器；ADR Ledger 斷路器開啟或不可用時該輪略過。失敗同一筆最多重試 30 次；重新檢查間隔至少 10 分鐘。
+- 原文庫新增表 `proof_bundles`（兩語言同格式；格式字串仍為 `adr-ledger-store/1`，舊版 SDK 忽略此表）：`record_hash, log_id, seq, bundle (JCS 文字或 NULL), source, sth_tree_size, timestamped, anchor_status, fetched_at, checked_at, attempts, last_error`。
+- 自訂原文庫後端（例：Workers 之 Durable Objects 原文庫）未實作 `proofCandidates` 等方法者，補齊**自動停用**（`skipped_reason: 'store_unsupported'`，不設計時器、不發請求），既有整合不受影響。
+
+跨語言：`sdks/python/tests/test_proof_backfill.py` 以 `sdks/typescript/test/proof-interop-cli.ts` 驗兩語言對同一筆存下相同證明包位元組、互讀對方存入之列，並以驗證器驗 Python 存下之證明包；真服務＋錨定（本地 TSA、假 OTS 日曆、regtest）之 L1／L2／L3 全程另有整合測試。

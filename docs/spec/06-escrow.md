@@ -598,3 +598,46 @@ v0.1.13 以前之事件沒有上述欄位，當時規則固定為兩人核准，
 2. **契約年度**：`POST /v1/admin/insurers` 必填 `contract_start`（YYYY-MM-DD，須為實際存在之日期）；既有保險人以 `POST /v1/admin/insurers/{org_id}/contract-start {contract_start}` 設定或更正。契約年度＝起算日起每 12 個月，週年日一律由起算日推算：起算日為 2 月 29 日者，非閏年以 2 月 28 日為週年日、閏年仍為 2 月 29 日。期間以台北日期計（首日 00:00 至下一週年日前一日 23:59:59.999）。開啟時計入**開啟當時**所屬之契約年度；序號與超額依該年度重新計算。未設定起算日 → 建立申請、營運者建立釋出皆 409 `contract_start_missing`（不退回日曆年：避免同一年度被兩種算法各算一次而多收或少收超額費）。migration 150 把既有開啟紀錄補為原日曆年（1/1～12/31）。
 3. **稽核報表（CSV）**：保險人任一成員 `GET /v1/account/orgs/{org_id}/insurer/claims/export?from&to`（依**建立時間**，台北日期、含首尾、≤ 366 日）：每件一列——申請編號、理賠案號、保戶、保單號碼、事故時間、狀態、建立人與時間、提交人與時間、通知保戶時間、異議期限、申請筆數、異議件數與筆數、異議處理（編號、筆數、結果代碼之中文、剔除筆數）、開啟時間與筆數、下載次數與每次下載之時間及下載人、計入之契約年度、第幾件、是否超額、付款參考。客戶（紀錄帳戶之擁有者與共同接入之他方）`GET /v1/account/orgs/{org_id}/insurer-claims/export?from&to`（依**通知時間**；不含草稿）：同上但**不含保險人人員、計費**。兩者皆**不含**紀錄內容、紀錄雜湊、異議理由與審查說明之文字。UTF-8（含 BOM）、CRLF、每格加雙引號；以 `=`、`+`、`-`、`@`、tab、CR 開頭之儲存格前置單引號（防公式注入）。
 4. **每月調閱月報**：排程（`sweep`）於每月 1 日 00:00（台北）起，對上月底前已建立之保險人，寄上月月報給其擁有者與管理者（不寄唯讀）：新申請件數（依建立時間，與 CSV 同一基準）與其中已提交件數、開啟件數與其中超額件數、保戶異議件數、截至上月底之契約年度累計開啟件數與年費內含件數；上月無任何申請、開啟、異議者亦寄送並載明「沒有調閱」（委託保管契約範本第 7 條第 2 項「每月調閱月報」）。信中只有件數，不含理賠案號、保戶或保單；按鈕連到後台匯出頁（已預填上月期間，須登入）。每一保險人每月先寫一列 `accounts.insurer_monthly_reports`（只增）再寄信，排程重跑不重寄；服務停機錯過 1 日者於同月稍後補寄，不補寄更早月份。
+
+### 7.17 免費「只存指紋」開發者層與可保層（v0.1.19 增補，2027-01-01；旗標控制，預設不變）
+
+**背景**：2027-01-01 定案，變更 2026-12-13「免費方案亦須送交加密原文」：改為兩層——**開發者層**（免費、自助；只收指紋與明文分類欄位，ADR Ledger **不託管原文**）與**可保層**（§7 加密託管；付費或由保險人年費涵蓋）。保單特約條款第 2 條第 1 項「被保險人不得約定只存指紋」維持（被保險人應使用可保層）。法律與官網條文另行起草，正式開放前須審定並公布。
+
+#### 7.17.1 旗標
+
+| 設定 | 預設 | 說明 |
+|---|---|---|
+| `ADRL_FREE_TIER_CUSTODY` | `escrow` | `escrow`＝12-13 規則不變（自助建立之紀錄帳戶照舊依 §7 送託管；以下 7.17.2–7.17.5 之新行為都不發生）；`hash_only`＝啟用開發者層 |
+| `ADRL_FREE_TIER_DISCLOSURE_PUBLISHED` | 無 | 條款與官網改為兩層之日（YYYY-MM-DD）；正式模式設 `hash_only` 而缺此值 → 拒啟 |
+| `ADRL_SIGNUP_LIMIT_PER_IP_DAY`／`ADRL_SIGNUP_LIMIT_PER_DOMAIN_DAY`／`ADRL_SIGNUP_LIMIT_DOMAIN_EXEMPT` | 5／20／常見網頁信箱網域 | 註冊濫用上限（UTC 日，固定視窗，計數鍵只存雜湊）；只在 `hash_only` 時生效；列於豁免之網域只計 IP |
+| `ADRL_FREE_TIER_RATE_PER_MIN` | 600 | 開發者層每一紀錄帳戶每分鐘送件上限（0＝不限） |
+| `ADRL_SIGNUP_MODE` | 正式 `invite` | 與本節獨立；開放自助＝設 `open`（不需邀請），可隨時切回 `invite`／`closed` |
+
+月額度沿用免費方案（`ADRL_FREE_MONTHLY_RECORDS` 預設 100,000 筆、`ADRL_FREE_MAX_AGENTS` 預設 5）；超量照收、標記、通知（既有行為）。
+
+#### 7.17.2 開發者層之建立
+
+旗標為 `hash_only` 時，免費方案組織以帳戶後台建立之紀錄帳戶，於**同一交易**先寫保管鏈事件 `escrow_mode_changed`（actor `operator`；body `{before: "required", after: "hash_only", basis: "free_developer_tier", reason_sha256, contract_ref_sha256: null}`），再寫 `escrow.tenant_modes`（新欄 `basis = free_developer_tier`）。企業方案組織、營運者以管理端建立之租戶不受影響。v0.1.9 管理端企業契約 `hash_only` 之列 `basis` 為 NULL，讀取端視為 `enterprise_contract`；其事件 body 不變。
+
+#### 7.17.3 送件（02 §3 第 8c 項，只適用開發者層租戶）
+
+依序：① 已停收（§7.17.5）→ `403 intake_suspended`；② 帶 `escrow`／`escrow_sha256` → `422 escrow_not_offered`（開發者層不保管原文；不寫入任何資料）；③ 超過每分鐘上限 → `429 rate_limited`（`Retry-After`）。其他租戶不經此步。既有開發者層租戶之規則依租戶本身，不隨旗標關閉而改變（模式歷史只增不改）。
+
+#### 7.17.4 升級到可保層（單向）
+
+`POST /v1/account/orgs/{org_id}/tenants/{tenant_id}/tier {tier: "insurable", acknowledge: "escrow_required_from_now"}`（組織擁有者）：寫 `escrow_mode_changed`（actor 為該當事人；body `basis: "insurable_upgrade"`）與模式列（`mode = required`）。之後每筆新紀錄須帶託管（服務 `ADRL_ESCROW_CUSTODY=required` 時缺者 `422 escrow_required`）；升級前之紀錄維持未託管（證明書照標）。自助**不得**降回只存指紋；降回只能由營運者依企業書面契約（§7.1「只存指紋」限縮方案）。企業契約之只存指紋帳戶不能自助升級（403，請洽營運者）。`GET` 同路徑回 `{tier, original_custody, basis, label{zh,en}, intake_suspended}`：`developer`／`enterprise_hash_only` 之 `original_custody` 為 `none`，`insurable` 為 `escrow`。
+
+付費方式（可保層月費、保險人年費涵蓋）尚未定價，本版不收費；組織方案（`free`／`enterprise`）與保管層級是兩件事。
+
+#### 7.17.5 濫用停收（已寫入者不刪）
+
+`POST /v1/admin/tenants/{tenant_id}/intake-suspension {action: suspend|resume, reason}`（營運者）：只限開發者層租戶（其他層依契約，403）。保管鏈事件 `intake_suspended`／`intake_resumed`（body `{reason_sha256, records_kept: true}`）；資料表 `accounts.intake_suspensions`（只增）。停收只拒收新紀錄；已寫入之紀錄、收據、證明包、證明書照舊可取、可驗，日誌只增不刪。
+
+#### 7.17.6 呈現
+
+- 證明書：06-certificate v0.1.19 增補（`original_custody.basis`／`held: none`，另加一條限制）。
+- 連續性報表（05 §3）：租戶**目前**為只存指紋時另帶 `original_custody: "none"`、`custody_tier`（`developer`｜`enterprise_hash_only`）與 `custody_statement`；其他租戶輸出不變。
+- `GET /v1/tenant`、帳戶後台紀錄帳戶清單：旗標開啟或租戶為只存指紋時另帶 `custody_tier`。
+- `GET /v1/plans`：旗標開啟時免費方案另帶 `tier: developer`、`custody: none`、`upgrade{tier: insurable, custody: encrypted_escrow}`；`GET /v1/account/auth-config` 另帶 `free_tier`。
+- SDK 遮蔽選項（A7，只存指紋層）：01 §9（v0.1.19 增補）。
+

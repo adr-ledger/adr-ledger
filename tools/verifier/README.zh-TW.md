@@ -121,6 +121,16 @@ node dist/adr-verify.mjs examples/demo/*.json --trust-key $FP \
 
 **三段比對**（`src/compare.ts`；不影響結論）：同時提供「部署者所存設定」（他代理人之 config，多半在部署者自己的租戶）、代理人載入之 config、intent（與 result）三段原文時，報告末另列：兩份設定之 `system_prompt_hash`、`policy_doc_hash`、`tool_manifest_hash`、`authorization_scope` 異同（部署者設定取 ADR Ledger 收件不晚於該 intent 之最新一份）；intent `amount` 與載入設定授權範圍上限（鍵名含 `max`／上限）之比較；並歸入三種情形之一——①設定相同、動作在範圍內（結果源於設定本身）②設定不同（載入的不是部署者所存那一版）③設定相同、動作超出範圍（輸出偏離）。只採用通過檢查 1 之原文；只呈現紀錄異同，不判斷責任。同一份證明包出現多次（例：兩方各自申請、內容相同之兩張證明書）只驗一次。
 
+**歸因報告**（v0.1.18，規格 `docs/spec/07-apportionment.md`，`src/apportionment.ts`；不影響結論）：`--apportionment` 改輸出給理賠、再保讀的逐筆事實表。範圍＝本次提供之紀錄（由提出人選定為與事故相關者）；每筆動作（intent）列四欄——設定是否載入（部署者所存設定 ↔ 載入設定）、動作是否在設定範圍內（金額 ↔ 載入設定上限，另列部署者所存設定之上限）、是否經人工確認（明文申報＋原文確認紀錄檢查）、是否補送／有缺口（`late_submission`、串接檢查、所附證明書之覆蓋聲明）——並對應四格事實：保戶設錯／廠商未載入新設定／AI 偏離／人為核可，每格「是／否／無法判定／矛盾」附依據紀錄。四格不互斥；缺紀錄一律「無法判定」。**只列事實，不寫誰該賠、不給比例，結論欄固定留白（分攤由保險人依保單規則決定）**；分類欄位為客戶送件時之申報，驗證器不事後判定事故。報告非 ADR Ledger 簽發、無簽章；`content` 不含檔名與產生時間，相同檔案與選項重跑 `content_hash` 相同。
+
+```bash
+adr-verify 共用/*.json 案例2/*.json --trust-key <指紋> --apportionment            # 文字（--lang en 英文）
+adr-verify 共用/*.json 案例2/*.json --trust-key <指紋> --apportionment --json     # 報告 JSON（adr-apportionment/1）
+adr-verify 共用/*.json 案例2/*.json --trust-key <指紋> --apportionment-out 歸因報告/ # 另寫 apportionment.json、.zh.html、.en.html
+```
+
+網頁版結果區另列「歸因報告」卡，可下載 JSON 與中英 HTML（瀏覽器列印即存 PDF）。示範三案例之樣張：`npm run apportionment:samples -- <輸出目錄>`（拋棄式 PG、demo 金鑰、regtest；中英 PDF 以證明書同一條無頭 Chromium 管線列印）。
+
 **錨定時間不得早於被錨定紀錄**（12-08 增補）：時戳 genTime 早於所蓋 STH 之時間逾 2 分鐘（ADR Ledger 與 TSA 時鐘誤差），或含 OTS 證明之比特幣區塊（H）時間早於總樹葉所記 STH 時間逾 2 小時（比特幣共識規則允許之區塊時間誤差），該項判 ✗「錨定時間早於被錨定紀錄，不合邏輯」（`src/l2l3.ts` `anchorTimeOrderProblem`；CLI 與網頁同一核心）。
 
 檢查 1 之明文欄位為雙向比對：送件之每欄須在原文同值，原文中該 phase 之每個明文欄位（`plaintextFieldsOf(phase)`）也須出現在送件。

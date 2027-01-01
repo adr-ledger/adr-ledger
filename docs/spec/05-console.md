@@ -142,3 +142,16 @@ ADR Ledger 簽章輸入    = UTF-8("adr-ledger/0.1/custody_event\n") || JCS(NFC(
 - 新增租戶保管事件：`escrow_retention_changed`、`escrow_retention_skipped`、`data_subject_erasure_requested`、`data_subject_erasure_held`、`data_subject_erasure_refused`（內容見 06-escrow §7.12.6）。`data_subject_erasure_requested` 之 `parties` 列出租戶 owner 與紀錄所載各方：受通知方在後台即可看見，得於 30 日等待期內依 §4 提出爭議保全通知擋下。
 - `escrow_wraps_destroyed` 另可帶 `run_id`、`retention_years`（保存期滿）或 `request_id`（當事人請求）；既有欄位不變。
 
+## 10. v0.1.16 增補：控制報告之保管事件（2027-01-01）
+
+- 新增租戶保管事件 `control_report_issued`（出具控制報告；先寫入再出具）、`control_report_shared`（客戶分享給已連結保險人）與 `control_report_downloaded`（保險人每次取得分享給它之報表；**先寫入再回傳**，寫不進去就不回資料，同 `record_accessed`），`parties` 皆為共同接入之他方；內容見 `07-control-report.md` §4、§5。
+- 控制報告之 `continuity` 段沿用本文件 §3 之連續性計算（`agentContinuitySql`），定義不變。
+
+## 11. v0.1.19 增補：免費開發者層（06-escrow §7.17）
+
+| 事件 | 鏈 | 說明 |
+|---|---|---|
+| `escrow_mode_changed` | 租戶 | body 另帶明文 `basis`（`free_developer_tier`＝建立時依方案預設；`insurable_upgrade`＝租戶自助升級，actor 為該當事人）；v0.1.9 管理端之事件不變 |
+| `intake_suspended`／`intake_resumed` | 租戶 | 營運者對開發者層租戶之濫用停收／恢復；body `{reason_sha256, records_kept: true}` |
+
+連續性報表（§3）：租戶目前為只存指紋時另帶 `original_custody: "none"`、`custody_tier`、`custody_statement`（固定文字）；其他租戶輸出不變。

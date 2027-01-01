@@ -49,8 +49,10 @@ from .errors import (
 from .jcs import canonicalize_to_string
 from .numbers import coerce_numbers
 from .receipt import verify_receipt_against
+from .redaction import apply_redaction, check_redaction_options
 from .record import assemble_full_record, build_submission
 from .store import ChainMovedError, OriginalStore, StoredRecord
+from .proof_backfill import ProofBackfill, proof_backfill_config
 from .transport import Transport
 
 SDK_VERSION = "py/0.1.0"
@@ -141,11 +143,13 @@ class LedgerClient:
         include_raw_platform_payload: bool = True,
         include_raw_input: bool = True,
         custody: Optional[Mapping[str, str]] = None,
+        redaction: Optional[Mapping[str, Any]] = None,
         breaker_base: float = 2.0,
         breaker_max: float = 30.0,
         on_event: Optional[Callable[[dict], None]] = None,
         escrow: Optional[Mapping[str, Any]] = None,
         destroy_originals_hold_check: str = "fail_closed",
+        proof_backfill: Union[bool, Mapping[str, float]] = True,
         now: Optional[Callable[[], datetime]] = None,
         _test_hooks: Optional[Dict[str, Callable]] = None,
     ):
@@ -155,6 +159,14 @@ class LedgerClient:
         if destroy_originals_hold_check not in ("fail_closed", "fail_open"):
             raise RecordInputError("destroy_originals_hold_check must be 'fail_closed' or 'fail_open'")
         self._hold_check = destroy_originals_hold_check
+        # A7 (v0.1.19, spec 01 §9): redaction of hashed fields before hashing (intent / result / incident_notice)
+        self._redaction = check_redaction_options(redaction)
+        # v0.1.17 (spec 04 §4) proof backfill settings (validated before anything is opened)
+        try:
+            self._proof_cfg = proof_backfill_config(proof_backfill)
+        except ValueError as e:
+            raise RecordInputError(str(e)) from None
+        self._proof_disabled = proof_backfill is False
         self.tenant_id, self.agent_id, self.home_region = tenant_id, agent_id, home_region
         self.vendor_id, self.deployer_id = vendor_id, deployer_id
         self.fail_policy = effective_fail_policy(fail_policy)
@@ -186,6 +198,10 @@ class LedgerClient:
             self._start_loop(heartbeat_interval, self._heartbeat_tick, "adrl-heartbeat")
         if flush_interval and flush_interval > 0:
             self._start_loop(flush_interval, self._flush_tick, "adrl-flush")
+        # v0.1.17: own SQLite connection + own thread; never takes self._lock (see proof_backfill.py)
+        self._proofs: Optional[ProofBackfill] = None
+        if self._proof_cfg is not None and store_path not in (":memory:", ""):
+            self._proofs = ProofBackfill(self._proof_cfg, store_path, self)
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -200,6 +216,8 @@ class LedgerClient:
             return
         self._closed = True
         self._stop.set()
+        if self._proofs:
+            self._proofs.close()
         for t in self._threads:
             t.join(timeout=10)
         with self._lock:
@@ -585,6 +603,7 @@ class LedgerClient:
                 "receipt": json.loads(row.receipt) if row.receipt else None,
                 **({"escrow": json.loads(self.store.custody_envelope(record_hash)["envelope"])} if self.store.custody_envelope(record_hash) else {}),
                 "agent_key": {"key_id": self.signer.key_id, "alg": "Ed25519", "public_key": to_b64url(self.signer.public_key)},
+                **({"proof_bundle": pb} if (pb := self.stored_proof_bundle(record_hash)) else {}),
             }
 
     def export_all(self, directory: str) -> int:
@@ -594,7 +613,11 @@ class LedgerClient:
             for row in self.store.all(self.agent_id):
                 if self.store.get_meta(f"destroyed:{row.record_hash}"):
                     continue  # v0.1.9: lawfully deleted originals are gone
-                for suffix, obj in (("original", _original_from_row(row)), ("evidence", self.export_evidence(row.record_hash))):
+                files = [("original", _original_from_row(row)), ("evidence", self.export_evidence(row.record_hash))]
+                pb = self.stored_proof_bundle(row.record_hash)
+                if pb:  # v0.1.17: the backfilled proof bundle, as the verifier reads it
+                    files.append(("bundle", pb))
+                for suffix, obj in files:
                     p = os.path.join(directory, f"{row.record_hash}.{suffix}.json")
                     fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
                     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -642,6 +665,35 @@ class LedgerClient:
                     "agent_key": {"key_id": self.signer.key_id, "alg": "Ed25519", "public_key": to_b64url(self.signer.public_key)},
                 },
             }
+
+    # ------------------------------------------------------------------ v0.1.17 proof backfill (added; spec 04 §4)
+
+    def backfill_proofs(self) -> dict:
+        """One proof backfill pass (the background thread calls this too). Never raises; returns
+        {checked, stored, upgraded, not_yet_covered, failed, skipped_reason}. Does not take the recording lock."""
+        if self._proofs is None:
+            reason = "closed" if self._closed else "disabled" if self._proof_disabled else "store_unsupported"
+            return {"checked": 0, "stored": 0, "upgraded": 0, "not_yet_covered": 0, "failed": 0, "skipped_reason": reason}
+        if self._closed:
+            return {"checked": 0, "stored": 0, "upgraded": 0, "not_yet_covered": 0, "failed": 0, "skipped_reason": "closed"}
+        return self._proofs.run()
+
+    def stored_proof_bundle(self, record_hash: str) -> Optional[dict]:
+        """v0.1.17: the proof bundle kept by the backfill (None when none yet)."""
+        r = self._proofs.row(record_hash) if self._proofs and not self._closed else None
+        return json.loads(r["bundle"]) if r and r["bundle"] else None
+
+    def proof_backfill_status(self, record_hash: str) -> Optional[dict]:
+        """v0.1.17: {record_hash, source, sth_tree_size, timestamped, anchor_status, fetched_at, checked_at, attempts, last_error}."""
+        r = self._proofs.row(record_hash) if self._proofs and not self._closed else None
+        if not r:
+            return None
+        r = dict(r)
+        r.pop("bundle", None)
+        return r
+
+    def _breaker_open(self) -> bool:
+        return time.monotonic() < self._breaker_open_until
 
     # ------------------------------------------------------------------ internals
 
@@ -777,6 +829,8 @@ class LedgerClient:
             head = self.store.chain_head(self.agent_id)
             prev = head["head"] if head else ZERO_HASH
             hashed = coerce_numbers({k: v for k, v in hashed_in.items() if v is not None})
+            if self._redaction and phase in ("intent", "result", "incident_notice"):
+                hashed = apply_redaction(hashed, self._redaction)
             full = assemble_full_record(phase, {**plain_in, "prev_hash": prev}, hashed)
             m = self._hooks["new_secret"]() if "new_secret" in self._hooks else new_record_secret()
             try:

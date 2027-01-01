@@ -10,6 +10,7 @@
 //   5. on failure apply the fail policy (intent only): closed -> FailClosedError + automatic
 //      "not_executed" result; open -> stays queued, background flush sends it later as late.
 
+import { applyRedaction, checkRedactionOptions } from './redaction.js';
 import {
   computeRecordHash,
   deriveSalt,
@@ -49,6 +50,7 @@ import { coerceNumbers } from './numbers.js';
 import { assembleFullRecord, buildSubmission } from './record.js';
 import { verifyReceiptAgainst, type Variant } from './receipt.js';
 import { ChainMovedError, OriginalStore, type StoredRecord } from './store.js';
+import { checkBundle, isBetter, type BundleSummary, type ProofStore } from './proof-backfill.js';
 import { Transport } from './transport.js';
 import type {
   ActionClass,
@@ -65,6 +67,9 @@ import type {
   LedgerEvent,
   OriginalBundle,
   PinnedLedgerKey,
+  ProofBackfillOptions,
+  ProofBackfillReport,
+  ProofBackfillStatus,
   RecordHandle,
   PlatformConfigInput,
   ResultInput,
@@ -131,6 +136,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** v0.1.12 (spec 06-escrow §7.13.1). */
 const ESCROW_RETIRED =
   'the escrow option (adr-escrow/1, /2: background escrow to a recipient key) was retired in v0.1.12; remove it. Originals are escrowed only together with the record (custody option).';
+/** v0.1.17 proof backfill defaults (spec 04 §4). */
+const PROOF_BACKFILL_DEFAULTS: Required<ProofBackfillOptions> = {
+  intervalMs: 86_400_000,
+  initialDelayMs: 60_000,
+  sthPollMs: 0,
+  batchSize: 100,
+  maxPerPass: 5000,
+  upgradeWindowDays: 14,
+};
+/** A record whose fetch failed (or whose stored bundle is not yet anchored) is looked at again at most this often. */
+const PROOF_RECHECK_MS = 10 * 60_000;
 /** Hashes per GET /v1/dispute-holds request (server limit). */
 const HOLD_QUERY_MAX = 50;
 
@@ -151,8 +167,13 @@ export class LedgerClient {
   private closed = false;
   /** v0.1.9 (E1): adr-escrow/3 wrap keys (null = custody off). */
   private readonly custodyKeys: EscrowCustodyKeys | null = null;
+  /** v0.1.17: proof backfill settings (null = off: option false, or a store without proof support). */
+  private readonly proofCfg: Required<ProofBackfillOptions> | null = null;
+  private proofRun: Promise<ProofBackfillReport> | null = null;
+  private lastSeenSth = -1;
 
   private constructor(private readonly opts: LedgerClientOptions) {
+    checkRedactionOptions(opts.redaction);
     this.failPolicy = effectiveFailPolicy(opts.failPolicy);
     this.now = opts.now ?? (() => new Date());
     this.startedAt = this.now().getTime();
@@ -183,6 +204,12 @@ export class LedgerClient {
       this.store.close();
       throw new RecordInputError("destroyOriginalsHoldCheck must be 'fail_closed' or 'fail_open'");
     }
+    try {
+      this.proofCfg = proofBackfillConfig(opts.proofBackfill, this.store);
+    } catch (e) {
+      this.store.close();
+      throw e;
+    }
   }
 
   /** Opens (or creates) the local store, then starts heartbeat and background flush timers. */
@@ -193,6 +220,13 @@ export class LedgerClient {
     if (hb > 0) c.timers.push(setInterval(() => void c.recordHeartbeat().catch((e) => c.emit({ type: 'heartbeat_error', detail: String(e) })), hb));
     const fl = opts.flushIntervalMs ?? 5_000;
     if (fl > 0) c.timers.push(setInterval(() => void (c.queueDepth() > 0 ? c.flush().catch(() => undefined) : undefined), fl));
+    // v0.1.17 proof backfill: background only, outside the recording lock; never throws (backfillProofs reports instead).
+    const pb = c.proofCfg;
+    if (pb) {
+      if (pb.initialDelayMs > 0) c.timers.push(setTimeout(() => void c.backfillProofs(), pb.initialDelayMs));
+      if (pb.intervalMs > 0) c.timers.push(setInterval(() => void c.backfillProofs(), pb.intervalMs));
+      if (pb.sthPollMs > 0) c.timers.push(setInterval(() => void c.pollSthAndBackfill(), pb.sthPollMs));
+    }
     for (const t of c.timers) t.unref();
     return c;
   }
@@ -481,6 +515,7 @@ export class LedgerClient {
       receipt: row.receipt ? (JSON.parse(row.receipt) as Receipt) : null,
       ...(this.store.custodyEnvelope(recordHash) ? { escrow: JSON.parse(this.store.custodyEnvelope(recordHash)!.envelope) } : {}),
       agent_key: { key_id: this.signer.keyId, alg: 'Ed25519', public_key: toB64url(this.signer.publicKey) },
+      ...(this.storedProofBundle(recordHash) ? { proof_bundle: this.storedProofBundle(recordHash)! } : {}),
     };
   }
 
@@ -492,6 +527,9 @@ export class LedgerClient {
       if (this.store.getMeta(`destroyed:${row.record_hash}`)) continue; // v0.1.9: lawfully deleted originals are gone
       writeFileSync(join(dir, `${row.record_hash}.original.json`), JSON.stringify(originalFromRow(row), null, 2), { mode: 0o600 });
       writeFileSync(join(dir, `${row.record_hash}.evidence.json`), JSON.stringify(this.exportEvidence(row.record_hash), null, 2), { mode: 0o600 });
+      // v0.1.17: the backfilled proof bundle, as the verifier reads it (adr-verify <original> <bundle>)
+      const pbundle = this.storedProofBundle(row.record_hash);
+      if (pbundle) writeFileSync(join(dir, `${row.record_hash}.bundle.json`), JSON.stringify(pbundle, null, 2), { mode: 0o600 });
       n++;
     }
     return n;
@@ -505,10 +543,8 @@ export class LedgerClient {
     const row = this.mustGet(recordHash);
     if (row.status !== 'submitted' || !row.receipt) throw new RecordInputError('record has no verified receipt yet');
     const receipt = JSON.parse(row.receipt) as Receipt;
-    const env = envelopeOf(row, row.late_submission === 1);
     const p = receipt.payload;
-    const esc = (p as { escrow_sha256?: string }).escrow_sha256;
-    const leafInput = { spec: SPEC_ID, log_id: p.log_id, seq: p.seq, received_at: p.received_at, record: env.record, submission_sig: env.signature, ...(esc ? { escrow_sha256: esc } : {}) };
+    const leafInput = leafInputOf(row, receipt);
     const out = await this.transport.get(`/v1/logs/${p.log_id}/proof/inclusion?seq=${p.seq}`);
     if (out.kind !== 'ok') throw new ReceiptInvalidError(`inclusion proof unavailable: ${JSON.stringify(out)}`, 'proof_unavailable');
     const proof = out.body as { seq: number; tree_size: number; leaf_hash: string; audit_path: string[]; sth: any };
@@ -536,6 +572,187 @@ export class LedgerClient {
         agent_key: { key_id: this.signer.keyId, alg: 'Ed25519', public_key: toB64url(this.signer.publicKey) },
       },
     };
+  }
+
+  // ------------------------------------------------------------------ v0.1.17 proof backfill (added; spec 04 §4)
+
+  /**
+   * One proof backfill pass (the background timer calls this; it may also be called directly, e.g. from a cron job or
+   * before shutting down). For submitted records without a stored proof bundle — and stored ones not yet anchored, within
+   * `upgradeWindowDays` — fetches GET /v1/logs/{log_id}/proof/bundle, checks it locally against the stored receipt,
+   * signed submission and pinned log keys, and keeps it in the local store. An older service without that route: the
+   * inclusion proof + STH (fetchProofBundle) is kept instead and upgraded later. Read-only towards ADR Ledger; does not
+   * take the recording lock; never throws — failures are counted, kept per record (proofBackfillStatus) and emitted as
+   * 'proof_backfill_error'. Concurrent calls share one pass.
+   */
+  backfillProofs(): Promise<ProofBackfillReport> {
+    if (this.proofRun) return this.proofRun;
+    const run = this.backfillPass().catch((e): ProofBackfillReport => {
+      this.emit({ type: 'proof_backfill_error', detail: `pass failed: ${(e as Error).message}` });
+      return { checked: 0, stored: 0, upgraded: 0, not_yet_covered: 0, failed: 0, skipped_reason: this.closed ? 'closed' : 'ledger_unavailable' };
+    });
+    this.proofRun = run.finally(() => (this.proofRun = null));
+    return this.proofRun;
+  }
+
+  /** v0.1.17: the proof bundle kept by the backfill for a record (null when none yet). */
+  storedProofBundle(recordHash: string): Record<string, unknown> | null {
+    const ps = this.proofStore();
+    const r = ps?.proofRow(recordHash);
+    return r?.bundle ? (JSON.parse(r.bundle) as Record<string, unknown>) : null;
+  }
+
+  /** v0.1.17: backfill state of a record (null when the backfill has not looked at it yet, or the store has no proof support). */
+  proofBackfillStatus(recordHash: string): ProofBackfillStatus | null {
+    const r = this.proofStore()?.proofRow(recordHash);
+    if (!r) return null;
+    return {
+      record_hash: r.record_hash,
+      source: r.source,
+      sth_tree_size: r.sth_tree_size,
+      timestamped: r.timestamped === 1,
+      anchor_status: (r.anchor_status as ProofBackfillStatus['anchor_status']) ?? null,
+      fetched_at: r.fetched_at,
+      checked_at: r.checked_at,
+      attempts: r.attempts,
+      last_error: r.last_error,
+    };
+  }
+
+  private proofStore(): (ProofStore & { isOpen: boolean }) | null {
+    if (this.closed) return null;
+    const s = this.store as unknown as Partial<ProofStore> & { isOpen: boolean };
+    return typeof s.proofCandidates === 'function' && s.isOpen ? (s as ProofStore & { isOpen: boolean }) : null;
+  }
+
+  private async backfillPass(): Promise<ProofBackfillReport> {
+    const rep: ProofBackfillReport = { checked: 0, stored: 0, upgraded: 0, not_yet_covered: 0, failed: 0, skipped_reason: null };
+    const cfg = this.proofCfg ?? (this.opts.proofBackfill === false ? null : proofBackfillConfig(this.opts.proofBackfill, this.store));
+    if (!cfg) return { ...rep, skipped_reason: this.opts.proofBackfill === false ? 'disabled' : 'store_unsupported' };
+    if (this.breakerOpen()) return { ...rep, skipped_reason: 'ledger_unavailable' };
+    const nowMs = this.now().getTime();
+    const ps = this.proofStore();
+    if (!ps) return { ...rep, skipped_reason: this.closed || !this.store.isOpen ? 'closed' : 'store_unsupported' };
+    const cutoff = new Date(nowMs - PROOF_RECHECK_MS).toISOString();
+    const upgradeSince = new Date(nowMs - cfg.upgradeWindowDays * 86_400_000).toISOString();
+    let after = 0;
+    let processed = 0;
+    let keysReady = false;
+    // Pages of batchSize in local_id order (keyset: each record at most once per pass), until none left or maxPerPass.
+    for (;;) {
+      const page = this.proofStore();
+      if (!page) return { ...rep, skipped_reason: 'closed' };
+      const rows = page.proofCandidates(this.opts.agentId, cutoff, upgradeSince, after, cfg.batchSize);
+      if (!rows.length) break;
+      if (!keysReady) {
+        if (!(await this.ensureKeys())) return { ...rep, skipped_reason: 'ledger_unavailable' };
+        keysReady = true;
+      }
+      for (const row of rows) {
+        if (processed >= cfg.maxPerPass) return rep;
+        processed++;
+        after = row.local_id;
+        if (this.closed) return { ...rep, skipped_reason: 'closed' };
+        rep.checked++;
+        const receipt = JSON.parse(row.receipt!) as Receipt;
+        const p = receipt.payload;
+        const at = () => this.now().toISOString();
+        const fail = (why: string) => {
+          rep.failed++;
+          this.proofStore()?.noteProofFailure(row.record_hash, p.log_id, p.seq, at(), why);
+          this.emit({ type: 'proof_backfill_error', record_hash: row.record_hash, detail: why });
+        };
+        let bundle: unknown;
+        let source: 'bundle' | 'inclusion' = 'bundle';
+        const out = await this.transport.get(`/v1/logs/${p.log_id}/proof/bundle?seq=${p.seq}`);
+        if (out.kind === 'ok') {
+          bundle = out.body?.bundle;
+        } else if (out.kind === 'unavailable') {
+          this.emit({ type: 'proof_backfill_error', detail: `ADR Ledger unavailable: ${out.detail}; pass stopped` });
+          return { ...rep, skipped_reason: 'ledger_unavailable' };
+        } else if (out.kind === 'rejected' && (out.status === 401 || out.status === 403)) {
+          this.emit({ type: 'proof_backfill_error', detail: `${out.status} ${out.error}; pass stopped` });
+          return { ...rep, skipped_reason: 'unauthorized' };
+        } else if (out.kind === 'not_found') {
+          // Not yet covered by an STH (within the MMD) — or a service older than v0.1.17 (no such route): fall back to the
+          // inclusion proof + STH, which answers 404 too while the leaf is not covered.
+          try {
+            bundle = await this.fetchProofBundle(row.record_hash);
+            source = 'inclusion';
+          } catch (e) {
+            if (e instanceof ReceiptInvalidError && e.code === 'proof_unavailable') {
+              if (/not_found/.test(e.message)) {
+                rep.not_yet_covered++;
+                continue;
+              }
+              if (/unavailable/.test(e.message)) return { ...rep, skipped_reason: 'ledger_unavailable' };
+            }
+            fail(`inclusion fallback: ${(e as Error).message}`);
+            continue;
+          }
+        } else {
+          fail(`proof bundle: ${out.kind === 'rejected' ? `${out.status} ${out.error}` : out.kind}`);
+          continue;
+        }
+        let sum: BundleSummary;
+        try {
+          sum = checkBundle(
+            bundle,
+            { leafInput: leafInputOf(row, receipt), receipt, agentKey: { key_id: this.signer.keyId, public_key: toB64url(this.signer.publicKey) } },
+            (id) => this.ledgerKeys.get(id),
+            (id) => {
+              const k = this.ledgerKeys.get(id);
+              return k ? toB64url(k) : undefined;
+            },
+          );
+        } catch (e) {
+          fail(`local check failed: ${(e as Error).message}`);
+          continue;
+        }
+        const st = this.proofStore();
+        if (!st) return { ...rep, skipped_reason: 'closed' };
+        const prev = st.proofRow(row.record_hash);
+        const had = prev?.bundle ? { timestamped: prev.timestamped === 1, anchor_status: prev.anchor_status as BundleSummary['anchor_status'], source: prev.source } : null;
+        if (had && !isBetter(had, { ...sum, source })) {
+          st.touchProof(row.record_hash, at());
+          continue;
+        }
+        st.putProof({
+          record_hash: row.record_hash,
+          log_id: p.log_id,
+          seq: p.seq,
+          bundle: canonicalizeToString(bundle),
+          source,
+          sth_tree_size: sum.sth_tree_size,
+          timestamped: sum.timestamped ? 1 : 0,
+          anchor_status: sum.anchor_status,
+          fetched_at: at(),
+          checked_at: at(),
+        });
+        if (had) rep.upgraded++;
+        else rep.stored++;
+        this.emit({ type: 'proof_backfilled', record_hash: row.record_hash, detail: `${had ? 'upgraded' : 'stored'} ${source} sth=${sum.sth_tree_size} timestamped=${sum.timestamped} anchor=${sum.anchor_status ?? 'none'}` });
+      }
+    }
+    return rep;
+  }
+
+  /** sthPollMs: run a pass when the tenant's latest STH grew since the last poll. */
+  private async pollSthAndBackfill(): Promise<void> {
+    try {
+      const ps = this.proofStore();
+      if (!ps || this.breakerOpen()) return;
+      const last = this.store.all(this.opts.agentId).reverse().find((r) => r.receipt);
+      if (!last) return;
+      const logId = (JSON.parse(last.receipt!) as Receipt).payload.log_id;
+      const out = await this.transport.get(`/v1/logs/${logId}/sth`);
+      const size = out.kind === 'ok' ? Number(out.body?.sth?.payload?.tree_size) : NaN;
+      if (!Number.isSafeInteger(size) || size <= this.lastSeenSth) return;
+      this.lastSeenSth = size;
+      await this.backfillProofs();
+    } catch (e) {
+      this.emit({ type: 'proof_backfill_error', detail: `STH poll failed: ${(e as Error).message}` });
+    }
   }
 
   // ------------------------------------------------------------------ 原文加密託管 escrow (added)
@@ -729,7 +946,9 @@ export class LedgerClient {
   ): Promise<StoredRecord> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const prev = this.store.chainHead(this.opts.agentId)?.head ?? ZERO_HASH;
-      const hashed = coerceNumbers(hashedIn) as Record<string, unknown>;
+      const coerced = coerceNumbers(hashedIn) as Record<string, unknown>;
+      // A7（v0.1.19）：遮蔽在算指紋之前（intent／result／incident_notice）；被遮蔽之原值不進原文庫
+      const hashed = this.opts.redaction && REDACTED_PHASES.has(phase) ? applyRedaction(stripUndefined(coerced), this.opts.redaction) : coerced;
       const full = assembleFullRecord(phase, { ...plainIn, prev_hash: prev }, hashed);
       const m = this.opts._testHooks?.newSecret?.() ?? newRecordSecret();
       let recordHash: string;
@@ -1004,10 +1223,36 @@ function optionalPlain(input: {
   };
 }
 
-function envelopeOf(row: StoredRecord, late: boolean): EvidencePackage['envelope'] {
+function envelopeOf(row: Pick<StoredRecord, 'submission' | 'sig_sync' | 'sig_late'>, late: boolean): EvidencePackage['envelope'] {
   const record = JSON.parse(row.submission) as Record<string, unknown>;
   if (late) record.late_submission = true;
   return { record, signature: JSON.parse(late ? row.sig_late : row.sig_sync) };
+}
+
+/** The log entry (spec 03 §2.1) of a submitted record, rebuilt from its signed submission and verified receipt. */
+function leafInputOf(row: Pick<StoredRecord, 'submission' | 'sig_sync' | 'sig_late' | 'late_submission'>, receipt: Receipt): Record<string, unknown> {
+  const env = envelopeOf(row, row.late_submission === 1);
+  const p = receipt.payload;
+  const esc = (p as { escrow_sha256?: string }).escrow_sha256;
+  return { spec: SPEC_ID, log_id: p.log_id, seq: p.seq, received_at: p.received_at, record: env.record, submission_sig: env.signature, ...(esc ? { escrow_sha256: esc } : {}) };
+}
+
+/** v0.1.17: effective proof backfill settings; null when off (`false`) or when the store has no proof support. */
+function proofBackfillConfig(opt: LedgerClientOptions['proofBackfill'], store: unknown): Required<ProofBackfillOptions> | null {
+  if (opt === false) return null;
+  const s = store as Partial<ProofStore>;
+  if (typeof s.proofCandidates !== 'function') return null;
+  const o = opt === undefined || opt === true ? {} : opt;
+  if (typeof o !== 'object' || o === null) throw new RecordInputError('proofBackfill must be true, false or an options object');
+  const cfg = { ...PROOF_BACKFILL_DEFAULTS };
+  for (const k of Object.keys(PROOF_BACKFILL_DEFAULTS) as Array<keyof ProofBackfillOptions>) {
+    const v = o[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new RecordInputError(`proofBackfill.${k} must be a non-negative number`);
+    cfg[k] = v;
+  }
+  if (cfg.batchSize < 1) throw new RecordInputError('proofBackfill.batchSize must be at least 1');
+  return cfg;
 }
 
 function originalFromRow(row: StoredRecord): OriginalBundle {
@@ -1034,4 +1279,10 @@ function custodyKeysFrom(c: NonNullable<LedgerClientOptions['custody']>): Escrow
   if (c.operatorKeyId && escrowKeyId(k.operator) !== c.operatorKeyId) throw new RecordInputError('custody.operatorPublicKey does not match custody.operatorKeyId');
   if (c.custodianKeyId && escrowKeyId(k.custodian) !== c.custodianKeyId) throw new RecordInputError('custody.custodianPublicKey does not match custody.custodianKeyId');
   return k;
+}
+
+const REDACTED_PHASES = new Set<string>(['intent', 'result', 'incident_notice']);
+/** undefined members are dropped by JCS anyway; removing them first keeps structuredClone and path matching simple. */
+function stripUndefined(o: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 }

@@ -83,6 +83,29 @@ export function scopeLimit(scope: unknown, toolName: unknown): { key: string; va
   return hit.length === 1 ? hit[0] : undefined;
 }
 
+/** 入口引用之設定：intent 之 config_hash 所指者優先，否則同日誌同代理人、流水號在前之最近一筆（歸因報告共用同一規則） */
+export function loadedConfigFor<T extends CompareItem>(configs: T[], it: T): T | undefined {
+  const ref = field(it, 'config_hash');
+  return (
+    (typeof ref === 'string' ? configs.find((c) => c.sub!.record_hash === ref) : undefined) ??
+    configs
+      .filter((c) => c.entry!.log_id === it.entry!.log_id && c.sub!.agent_id === it.sub!.agent_id && c.entry!.seq < it.entry!.seq)
+      .sort((a, b) => b.entry!.seq - a.entry!.seq)[0]
+  );
+}
+
+/** 部署者所存設定：他代理人（多半在部署者自己的租戶）、同一部署者、ADR Ledger 收件不晚於此動作者取最新一份 */
+export function deployerConfigFor<T extends CompareItem>(configs: T[], it: T, loaded: T | undefined): T | undefined {
+  const dep = it.sub!.deployer_id;
+  return configs
+    .filter((c) => c !== loaded && c.sub!.agent_id !== it.sub!.agent_id && (dep === undefined || c.sub!.deployer_id === undefined || c.sub!.deployer_id === dep))
+    .filter((c) => at(c) <= at(it))
+    .sort((a, b) => at(b) - at(a))[0];
+}
+
+/** 取欄位值：原文通過檢查 1 者取原文（含 ext），否則取明文 */
+export const compareField = (it: CompareItem, name: string): unknown => field(it, name);
+
 export function compareSegments(items: CompareItem[]): CompareFinding[] {
   const out: CompareFinding[] = [];
   const ok = items.filter((i) => i.sub && i.entry && i.recordVerified && i.full);
@@ -93,20 +116,9 @@ export function compareSegments(items: CompareItem[]): CompareFinding[] {
   for (const it of intents) {
     const L = label(it);
     // 入口引用之設定（config_hash 優先，否則同代理人最近一筆）
-    const ref = field(it, 'config_hash');
-    const loaded =
-      (typeof ref === 'string' ? configs.find((c) => c.sub!.record_hash === ref) : undefined) ??
-      configs
-        .filter((c) => c.entry!.log_id === it.entry!.log_id && c.sub!.agent_id === it.sub!.agent_id && c.entry!.seq < it.entry!.seq)
-        .sort((a, b) => b.entry!.seq - a.entry!.seq)[0];
+    const loaded = loadedConfigFor(configs, it);
     if (!loaded) continue;
-    // 部署者所存設定：他代理人（多半在部署者自己的租戶）、同一部署者、ADR Ledger 收件不晚於此動作者取最新一份
-    const dep = it.sub!.deployer_id;
-    const deployerCfgs = configs
-      .filter((c) => c !== loaded && c.sub!.agent_id !== it.sub!.agent_id && (dep === undefined || c.sub!.deployer_id === undefined || c.sub!.deployer_id === dep))
-      .filter((c) => at(c) <= at(it))
-      .sort((a, b) => at(b) - at(a));
-    const deployer = deployerCfgs[0];
+    const deployer = deployerConfigFor(configs, it, loaded);
 
     let settingSame: boolean | undefined;
     if (!deployer) {

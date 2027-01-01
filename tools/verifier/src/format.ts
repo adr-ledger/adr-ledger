@@ -8,6 +8,7 @@ import type { CaseReport, CheckResult } from './verify.js';
 import { COMPARE_NOTE, type CompareStatus } from './compare.js';
 import { hasVersionLinks, VERSION_NOTE, VERSION_STATUS_TEXT, type CertificateVersion } from './versions.js';
 import { UPSTREAM_NOTE, type UpstreamId } from './confirmation.js';
+import { REDACTION_NOTE, redactionLine } from './redaction.js';
 
 /** 上游請求編號一行（v0.1.8） */
 export function upstreamLine(u: UpstreamId): string {
@@ -193,6 +194,12 @@ export function formatText(r: CaseReport, opts: { legend?: boolean } = {}): stri
     L.push('■ 上游請求編號（供向模型／平台供應商調閱比對）');
     L.push(`  ${UPSTREAM_NOTE}`);
     for (const u of r.upstream_ids) L.push(`      ${upstreamLine(u)}`);
+    L.push('');
+  }
+  if (r.redactions?.length) {
+    L.push('■ 遮蔽清單（送件前由 SDK 遮蔽之欄位）');
+    L.push(`  ${REDACTION_NOTE}`);
+    for (const x of r.redactions) L.push(`      ${redactionLine(x)}`);
     L.push('');
   }
   for (const x of r.ignored_inputs) L.push(`（略過 ${x.name}：${x.reason}）`);

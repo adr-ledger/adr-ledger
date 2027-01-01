@@ -11,12 +11,16 @@ import { escrowChecks, formatEscrowText, openEscrowInputs, parseEscrowKey, type 
 import type { NamedJson } from './inputs.js';
 import { EXIT_CODE, verifyFiles, type CaseReport } from './verify.js';
 import { authorizationFailed, formatAuthorizationText, inspectAuthorization, isAuthorization } from './authorization.js';
+import { controlReportFailed, formatControlReportText, inspectControlReport, isControlReport } from './control-report.js';
+import { formatApportionmentText, type Lang } from './apportionment.js';
+import { renderApportionmentHtml } from './apportionment-render.js';
+import { LOCKUP_URI } from './brand.js';
 
 const USAGE = `用法：adr-verify [選項] <檔案…>
 
   檔案可為證明包（type=proof_bundle）、原文包（type=original，含完整紀錄與鹽）、
-  完整紀錄 JSON、存證證明書（certificate）或釋出授權書（adr-release-authorization/1、/2：
-  顯示開啟依據與來源文件指紋；一併給證明包即驗 ADR 簽章）；可一次給多筆（例：config／intent／result 三段），
+  完整紀錄 JSON、存證證明書（certificate）、釋出授權書（adr-release-authorization/1、/2：
+  顯示開啟依據與來源文件指紋；一併給證明包即驗 ADR 簽章）或 AI 控制報告（control_report：驗 ADR 簽章與內容雜湊）；可一次給多筆（例：config／intent／result 三段），
   自動配對並驗串接。任何 JSON 檔含重複鍵即視為格式錯誤（無法驗證）。
 
 第一步：比對 ADR Ledger 金鑰指紋。ADR Ledger 簽章所用金鑰須在驗證器內建清單，或以 --trust-key 指定
@@ -43,6 +47,13 @@ const USAGE = `用法：adr-verify [選項] <檔案…>
       --strict           時間點（檢查 4）、錨定（檢查 5）未驗時，結論為「無法驗證」
       --json             輸出機器可讀 JSON
       --no-legend        不列各項檢查之白話說明
+      --apportionment    改輸出歸因報告（規格 07-apportionment）：以本次提供之紀錄為範圍，逐筆列「設定是否載入、
+                         動作是否在設定範圍內、是否經人工確認、是否補送／有缺口」並對應四格事實（保戶設錯／
+                         廠商未載入新設定／AI 偏離／人為核可）；只列事實與依據紀錄，不寫誰該賠、不給比例，
+                         結論欄留白（分攤由保險人依保單規則決定）。配 --json 輸出報告 JSON。結束碼同驗證結論
+      --apportionment-out <目錄>
+                         另寫出 apportionment.json、apportionment.zh.html、apportionment.en.html（隱含 --apportionment）
+      --lang <zh|en>     歸因報告文字語言（預設 zh）
   -h, --help
 
 結束碼：0 一致、1 不一致、2 無法驗證、64 用法或讀檔錯誤
@@ -50,6 +61,8 @@ const USAGE = `用法：adr-verify [選項] <檔案…>
     adr-verify config.*.json intent.*.json result.*.json --trust-key <指紋> --json
     adr-verify bundle.json --escrow envelope.json --escrow-key my-escrow-key.json --trust-key <指紋>
     adr-verify bundle.json --escrow release-package.json --escrow-key requester-key.json --trust-key <指紋>
+    adr-verify 證明書.json 商店-設定.original.json AI廠商-*.original.json --trust-key <指紋> --apportionment
+    adr-verify <同上> --trust-key <指紋> --apportionment-out ./歸因報告 --lang en
     示範（demo 金鑰、regtest，不具證據力）：
     adr-verify examples/demo/*.json --trust-key $(cut -d' ' -f2 examples/demo/trusted-keys.txt) \
       --tsa-root examples/l2l3-demo/demo-tsa-root.crt \
@@ -77,6 +90,9 @@ async function main(argv: string[]): Promise<number> {
         strict: { type: 'boolean' },
         json: { type: 'boolean' },
         'no-legend': { type: 'boolean' },
+        apportionment: { type: 'boolean' },
+        'apportionment-out': { type: 'string' },
+        lang: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -185,11 +201,21 @@ async function main(argv: string[]): Promise<number> {
   const authFiles = files.filter((f) => isAuthorization(f.json));
   const auths = authFiles.map((f) => inspectAuthorization(f, files, { trustedKeyFingerprints: v['trust-key'] }));
   for (let i = files.length - 1; i >= 0; i--) if (isAuthorization(files[i]!.json)) files.splice(i, 1);
-  if (auths.length && !files.length && !escrow) {
-    if (v.json) process.stdout.write(JSON.stringify({ authorizations: auths }, null, 2) + '\n');
-    else process.stdout.write(formatAuthorizationText(auths).replace(/^\n/, '') + '\n');
-    return auths.some(authorizationFailed) ? EXIT_CODE.inconsistent : auths.every((a) => a.signature.status === 'pass') ? EXIT_CODE.consistent : EXIT_CODE.unverifiable;
+  // v0.1.16：AI 控制報告只驗 ADR 簽章與內容雜湊（報表自帶公鑰，以指紋釘選判定），不進證據鏈驗證
+  const reports = files.filter((f) => isControlReport(f.json)).map((f) => inspectControlReport(f, { trustedKeyFingerprints: v['trust-key'] }));
+  for (let i = files.length - 1; i >= 0; i--) if (isControlReport(files[i]!.json)) files.splice(i, 1);
+  if ((auths.length || reports.length) && !files.length && !escrow) {
+    if (v.json) process.stdout.write(JSON.stringify({ ...(auths.length ? { authorizations: auths } : {}), ...(reports.length ? { control_reports: reports } : {}) }, null, 2) + '\n');
+    else process.stdout.write(((auths.length ? formatAuthorizationText(auths) : '') + (reports.length ? formatControlReportText(reports) : '')).replace(/^\n+/, '') + '\n');
+    if (auths.some(authorizationFailed) || reports.some(controlReportFailed)) return EXIT_CODE.inconsistent;
+    return auths.every((a) => a.signature.status === 'pass') && reports.every((r) => r.signature.status === 'pass') ? EXIT_CODE.consistent : EXIT_CODE.unverifiable;
   }
+  const lang = (v.lang ?? 'zh') as Lang;
+  if (lang !== 'zh' && lang !== 'en') {
+    process.stderr.write(`--lang 只接受 zh 或 en（得 ${String(v.lang)}）\n`);
+    return 64;
+  }
+  const apportion = !!v.apportionment || v['apportionment-out'] !== undefined;
   const secret = v.salt !== undefined ? { salt: v.salt } : v.m !== undefined ? { m: v.m } : undefined;
   const report: CaseReport = await verifyFiles(
     { files, ...(secret ? { secret } : {}) },
@@ -200,8 +226,26 @@ async function main(argv: string[]): Promise<number> {
       bitcoinNetwork: net,
       ...(blockHeaders ? { blockHeaders } : {}),
       ...(mirror.length ? { mirror } : {}),
+      ...(apportion ? { apportionment: true } : {}),
     },
   );
+  if (apportion) {
+    const ap = report.apportionment!;
+    if (v['apportionment-out'] !== undefined) {
+      const dir = v['apportionment-out'];
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'apportionment.json'), JSON.stringify(ap, null, 2) + '\n');
+        for (const l of ['zh', 'en'] as const) writeFileSync(join(dir, `apportionment.${l}.html`), renderApportionmentHtml(ap, l, LOCKUP_URI ? { lockupDataUri: LOCKUP_URI } : {}));
+      } catch (e) {
+        process.stderr.write(`無法寫入 ${dir}：${(e as Error).message}\n`);
+        return 64;
+      }
+    }
+    if (v.json) process.stdout.write(JSON.stringify(ap, null, 2) + '\n');
+    else process.stdout.write(formatApportionmentText(ap, lang) + '\n');
+    return EXIT_CODE[report.verdict];
+  }
   const escrowReport = escrow?.opened.map((o) => ({
     source: o.source,
     original: o.original.name,
@@ -211,9 +255,9 @@ async function main(argv: string[]): Promise<number> {
     record_hash: o.record_hash,
     checks: escrowChecks(o, files),
   }));
-  if (v.json) process.stdout.write(JSON.stringify({ ...report, ...(escrowReport ? { escrow: escrowReport } : {}), ...(auths.length ? { authorizations: auths } : {}) }, null, 2) + '\n');
-  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + (escrow ? formatEscrowText(escrow, files) : '') + (auths.length ? formatAuthorizationText(auths) : '') + '\n');
-  if (auths.some(authorizationFailed)) return EXIT_CODE.inconsistent;
+  if (v.json) process.stdout.write(JSON.stringify({ ...report, ...(escrowReport ? { escrow: escrowReport } : {}), ...(auths.length ? { authorizations: auths } : {}), ...(reports.length ? { control_reports: reports } : {}) }, null, 2) + '\n');
+  else process.stdout.write(formatText(report, { legend: !v['no-legend'] }) + (escrow ? formatEscrowText(escrow, files) : '') + (auths.length ? formatAuthorizationText(auths) : '') + (reports.length ? formatControlReportText(reports) : '') + '\n');
+  if (auths.some(authorizationFailed) || reports.some(controlReportFailed)) return EXIT_CODE.inconsistent;
   // 託管承諾不符＝不一致（同主流程：任何 ✗ 即不一致）
   if (escrowReport?.some((x) => x.checks.some((c) => c.status === 'fail'))) return EXIT_CODE.inconsistent;
   return EXIT_CODE[report.verdict];

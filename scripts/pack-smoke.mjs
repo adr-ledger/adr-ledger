@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // 打包冒煙測試：把可發布的四個 npm 套件與 Python 套件實際打包，裝進乾淨目錄後以使用者的方式使用。不發布、不連 ledger 服務。
+// 另含框架外掛（integrations/：@adr-ledger/langchain、@adr-ledger/vercel-ai、Python adr-ledger-langchain；未發布）：本腳本自行以 tsc 建置後打包安裝。
 //   node scripts/pack-smoke.mjs                 # 需先 npm run build:all（用現有 dist/）
 //   node scripts/pack-smoke.mjs --out <目錄>    # 另把 .tgz／.whl／.tar.gz 複製一份到 <目錄>
 //   node scripts/pack-smoke.mjs --skip-python
@@ -251,8 +252,116 @@ raise SystemExit(1 if any(l.startswith("NG") for l in out) else 0)
       const pr = run(PY, [join(TMP, 'py_check.py')], { cwd: TMP });
       check(pr.code === 0, 'Python：import、版本、py.typed、規格向量、離線 fail-closed／fail-open', pr.out);
       if (pr.code === 0) for (const l of pr.out.trim().split('\n')) console.log(`     ${l}`);
+
+      // 外掛：adr-ledger-langchain（Python）wheel，裝進同一個 venv（langchain-core 取自 pip 快取或 PyPI）
+      const LSRC = join(TMP, 'py-lc-src');
+      cpSync(join(ROOT, 'integrations/langchain/python'), LSRC, { recursive: true, filter: (s) => !/(__pycache__|\.egg-info|\/build$|\.pytest_cache)/.test(s) });
+      const LPYD = join(TMP, 'pydist-lc');
+      const lb = run(PYB, ['-m', 'build', '--wheel', '--outdir', LPYD, LSRC]);
+      const lwhl = existsSync(LPYD) ? readdirSync(LPYD).find((f) => f.endsWith('.whl')) : undefined;
+      check(lb.code === 0 && !!lwhl && lwhl.includes(PY_VERSION), `外掛 adr-ledger-langchain：python -m build → ${lwhl ?? '（無 wheel）'}`, lb.out);
+      if (lwhl) {
+        artifacts.push(join(LPYD, lwhl));
+        const lwl = run(PYB, ['-m', 'zipfile', '-l', join(LPYD, lwhl)]).out;
+        check(lwl.includes('adr_ledger_langchain/py.typed') && !/tests?\//.test(lwl), '外掛 wheel 含 py.typed、不含測試');
+        const li = run(PY, ['-m', 'pip', 'install', '-q', '--disable-pip-version-check', join(LPYD, lwhl)]);
+        check(li.code === 0, '外掛 wheel 以 pip 安裝（相依 adr-ledger-sdk 用已裝之 wheel、langchain-core 取自快取或 PyPI）', li.out);
+        writeFileSync(join(TMP, 'py_lc_check.py'), `
+import os, socket, tempfile
+import adr_ledger as a, adr_ledger_langchain as L
+from langchain_core.tools import tool
+ran = []
+@tool
+def pay(amount: str) -> str:
+    '''pay'''
+    ran.append(amount)
+    return "paid"
+s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+d = tempfile.mkdtemp(dir=os.getcwd())
+c = a.LedgerClient(base_url="http://127.0.0.1:%d" % port, api_token="t", tenant_id="tn_smokesmokesmokes", agent_id="ag_smokesmokesmokes", home_region="tw",
+                   signer=a.Ed25519Signer(key_id="ak_smokesmokesmokes", secret_key=bytes([7]) * 32), store_path=os.path.join(d, "o.sqlite"), heartbeat_interval=0, flush_interval=0, timeout=0.5)
+c.record_config(tool_manifest=[{"name": "pay"}], capture_policy={"v": 1})
+w = L.with_adr_ledger(pay, c, dict(action_class="payment", risk_tier=3, human_in_loop="none", approval_kind="pre_approved_batch"))
+m = w.invoke({"type": "tool_call", "id": "c1", "name": "pay", "args": {"amount": "5"}})
+assert ran == [] and m.content.startswith("blocked:"), (ran, m)
+try:
+    L.AdrLedgerCallbackHandler(c, {"pay": dict(action_class="payment", risk_tier=3, human_in_loop="none", approval_kind="none")})
+    raise SystemExit("callback should refuse a fail-closed client")
+except ValueError:
+    pass
+c.close()
+print("ok adr_ledger_langchain %s：離線付款被擋、callback 拒絕 fail-closed client" % L.__version__)
+`);
+        const lc = run(PY, [join(TMP, 'py_lc_check.py')], { cwd: TMP });
+        check(lc.code === 0, '外掛 Python：import、離線 fail-closed 擋下工具、callback 拒絕 fail-closed client', lc.out);
+        if (lc.code === 0) console.log(`     ${lc.out.trim()}`);
+      }
     }
   }
+
+  // ── 4. 框架外掛（TS，未發布）：tsc 建置 → npm pack → 裝進同一個乾淨目錄（peer：已裝之 @adr-ledger/sdk） ──
+  const PLUGINS = [
+    { dir: 'integrations/langchain', name: '@adr-ledger/langchain', version: '0.1.0-preview.1' },
+    { dir: 'integrations/vercel-ai', name: '@adr-ledger/vercel-ai', version: '0.1.0-preview.1' },
+  ];
+  const pluginTgz = [];
+  for (const p of PLUGINS) {
+    rmSync(join(ROOT, p.dir, 'dist'), { recursive: true, force: true });
+    const b = run(process.execPath, [join(ROOT, 'node_modules/typescript/bin/tsc'), '-p', join(ROOT, p.dir, 'tsconfig.json')]);
+    if (!check(b.code === 0 && existsSync(join(ROOT, p.dir, 'dist/index.js')), `${p.name}：tsc 建置 dist/`, b.out)) continue;
+    const r = run('npm', ['pack', '--json', '--pack-destination', TGZ], { cwd: join(ROOT, p.dir) });
+    let info;
+    try {
+      info = JSON.parse(r.stdout.slice(r.stdout.indexOf('[')))[0];
+    } catch {
+      check(false, `${p.name}：npm pack`, r.out);
+      continue;
+    }
+    const files = info.files.map((f) => f.path);
+    check(
+      info.version === p.version && ['package.json', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.d.ts'].every((f) => files.includes(f)) && !files.some((f) => FORBIDDEN.some((re) => re.test(f))),
+      `${p.name}：npm pack → ${info.filename}（${files.length} 檔；含 dist、README、LICENSE，不含 src／test）`,
+      files.join('\n'),
+    );
+    pluginTgz.push(join(TGZ, info.filename));
+    artifacts.push(join(TGZ, info.filename));
+  }
+  if (pluginTgz.length === PLUGINS.length) {
+    const pi = run('npm', ['install', '--prefer-offline', '--no-audit', '--no-fund', '--legacy-peer-deps', ...pluginTgz], { cwd: APP });
+    check(pi.code === 0, '外掛 tgz 裝進乾淨目錄（不帶 @langchain/core、ai：執行期不需要）', pi.out);
+    writeFileSync(
+      join(APP, 'plugins.mjs'),
+      `
+import * as sdk from '@adr-ledger/sdk';
+import * as lc from '@adr-ledger/langchain';
+import * as va from '@adr-ledger/vercel-ai';
+import fs from 'node:fs'; import path from 'node:path';
+const out = []; const ok = (c, m) => out.push((c ? 'ok ' : 'NG ') + m);
+const dir = fs.mkdtempSync(path.join(process.cwd(), 'pstore-'));
+const client = await sdk.LedgerClient.open({ baseUrl: 'http://127.0.0.1:9', apiToken: 't', tenantId: 'tn_smokesmokesmokes', agentId: 'ag_smokesmokesmokes', homeRegion: 'tw',
+  signer: { keyId: 'ak_smokesmokesmokes', secretKey: new Uint8Array(32).fill(7) }, storePath: path.join(dir, 'o.sqlite'),
+  fetch: async () => { throw new TypeError('fetch failed (smoke)'); }, heartbeatIntervalMs: 0, flushIntervalMs: 0, timeoutMs: 200 });
+await client.recordConfig({ tool_manifest: [{ name: 'pay' }], capture_policy: { v: 1 } });
+const pol = { action_class: 'payment', risk_tier: 3, human_in_loop: 'none', approval_kind: 'pre_approved_batch' };
+let ran = 0;
+const fakeTool = { name: 'pay', async _call() { ran++; return 'paid'; } };
+const w = lc.withAdrLedger(fakeTool, client, pol);
+const r1 = await w._call({ amount: '5' }, undefined, { toolCall: { id: 'c1' } });
+ok(ran === 0 && String(r1).startsWith('blocked:') && Object.getPrototypeOf(w) === fakeTool, 'langchain withAdrLedger：離線付款被擋、包裝繼承原工具');
+let refused = false; try { new lc.AdrLedgerCallbackHandler(client, { pay: pol }); } catch { refused = true; }
+ok(refused, 'langchain AdrLedgerCallbackHandler 拒絕 fail-closed client');
+const tools = va.withAdrLedger({ pay: { description: 'pay', execute: async () => { ran++; return 'paid'; } }, ui: { description: 'client-side' } }, client, { pay: pol });
+const r2 = await tools.pay.execute({ amount: '5' }, { toolCallId: 't1', messages: [] });
+ok(ran === 0 && r2.blocked === true && tools.ui.execute === undefined, 'vercel-ai withAdrLedger：離線付款被擋、無 execute 之工具原樣保留');
+await client.close(); fs.rmSync(dir, { recursive: true, force: true });
+console.log(out.join('\\n')); if (out.some((l) => l.startsWith('NG'))) process.exitCode = 1;
+`,
+    );
+    const pr = run(process.execPath, ['--no-warnings', 'plugins.mjs'], { cwd: APP });
+    check(pr.code === 0 && !/^NG /m.test(pr.out), '外掛 ESM import（@adr-ledger/langchain、@adr-ledger/vercel-ai）與離線行為', pr.out);
+    if (pr.code === 0) for (const l of pr.out.trim().split('\n')) console.log(`     ${l}`);
+  }
+  for (const p of PLUGINS) rmSync(join(ROOT, p.dir, 'dist'), { recursive: true, force: true });
 
   if (OUT) {
     mkdirSync(OUT, { recursive: true });
